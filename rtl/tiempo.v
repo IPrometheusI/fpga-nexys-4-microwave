@@ -1,0 +1,51 @@
+`timescale 1ns / 1ps
+
+// tiempo: reloj de pared HH:MM:SS (formato 24 h). En modo normal avanza con
+// clk_s; con modify_hour/modify_min activo, plus/minus ajustan hora o minuto.
+module tiempo(
+    input  wire       clk_s,
+    output reg  [5:0] segundo_out,
+    output reg  [5:0] minuto_out,
+    output reg  [4:0] hora_out,
+    input  wire       modify_hour,
+    input  wire       modify_min,
+    input  wire       plus,
+    input  wire       minus
+);
+    reg [5:0] segundo = 4;
+    reg [5:0] minuto  = 52;
+    reg [4:0] hora    = 19;
+
+    always @(posedge clk_s) begin
+        if ((modify_hour == 0) && (modify_min == 0)) begin
+            segundo <= segundo + 1;
+            if (segundo == 59) begin
+                segundo <= 0;
+                minuto  <= minuto + 1;
+                if (minuto == 59) begin
+                    minuto <= 0;
+                    hora   <= hora + 1;
+                    if (hora == 23) begin
+                        hora <= 0;
+                    end
+                end
+            end
+        end else if (modify_hour && (modify_min == 0)) begin
+            if (plus && (minus == 0) && (hora < 23)) begin
+                hora <= hora + 1;
+            end else if ((plus == 0) && minus && (hora > 0)) begin
+                hora <= hora - 1;
+            end
+        end else if ((modify_hour == 0) && modify_min) begin
+            if (plus && (minus == 0) && (minuto < 60)) begin
+                minuto <= minuto + 1;
+            end else if ((plus == 0) && minus && (minuto > 0)) begin
+                minuto <= minuto - 1;
+            end
+        end
+
+        segundo_out <= segundo;
+        minuto_out  <= minuto;
+        hora_out    <= hora;
+    end
+endmodule

@@ -1,0 +1,9 @@
+{
+  "DESIGN_NAME": "Micro",
+  "VERILOG_FILES": ["dir::../../rtl/Micro.v"],
+  "VERILOG_INCLUDE_DIRS": ["dir::../../rtl"],
+  "CLOCK_PORT": "clk",
+  "CLOCK_PERIOD": 10,
+  "FP_CORE_UTIL": 40,
+  "PL_TARGET_DENSITY": 0.45
+}

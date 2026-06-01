@@ -1,0 +1,8 @@
+.DS_Store
+*.vcd
+*.vvp
+obj_dir/
+sim_build/
+results*.xml
+__pycache__/
+.pytest_cache/
