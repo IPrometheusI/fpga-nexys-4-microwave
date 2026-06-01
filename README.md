@@ -1,34 +1,27 @@
-# Development of a Microwave with State Machine on FPGA
+# Microwave Oven with State Machine on FPGA
 
-## Introduction
-
-This project aims to develop the simulation of an environment that functions as an interface between the user and a microwave oven device. The highlighted systems include the implementation of predefined heating processes and user-configurable processes, such as heating time and current time. These processes are developed to realistically simulate the functioning of these electronic devices, applying knowledge about the programming language used for the Nexys 4 and the logical development in problem-solving and technique creation to optimize the system's performance, ensuring communication between the user and the machine.
+A Verilog simulation of a microwave oven control panel for the **Digilent Nexys 4 (Xilinx Artix-7)** FPGA. It models a wall clock, user-set and preset cooking timers, power-level selection, a multiplexed 7-segment display, and audio/LED feedback, all driven by a main state machine.
 
 ## Repository Structure
 
 ```
 .
-├── rtl/                 # All synthesizable Verilog (master file + one .v per leaf module)
-│   ├── Micro.v          #   master: `include`s the leaf modules + defines top-level Micro
-│   ├── clock_divider.v
-│   ├── clock_segundos.v
-│   ├── tiempo.v
-│   ├── audio.v
-│   ├── sonido_final.v
-│   ├── timer.v
-│   ├── estado.v
-│   └── decoder.v
-├── testbench/           # SystemVerilog UVM testbench (work in progress)
-├── vlsi/                # VLSI flow: synthesis, P&R, STA scripts and reports (work in progress)
-├── Taller_Diseño_Digital_Proyecto_4.pdf  # Original course assignment
-├── CLAUDE.md            # Guidance for Claude Code working on this repo
-└── README.md
+├── rtl/         # Synthesizable Verilog: master Micro.v + one .v per leaf module
+├── testbench/   # Verification: Icarus, UVM and cocotb benches (+ EDA Playground package)
+└── vlsi/        # ASIC back-end flow (OpenLane + Sky130)
 ```
 
-- **`rtl/Micro.v`** is the master file: it `` `include ``s the eight leaf modules and defines the top-level `Micro` that wires them together. Compile/synthesize **only** this file (with `rtl/` on the include path); the `` `include ``s pull in the rest. Target board: Digilent Nexys 4 (Xilinx Artix-7).
-- **The leaf modules** — `clock_divider`, `clock_segundos`, `tiempo`, `audio`, `sonido_final`, `timer`, `estado`, `decoder` — each live in their own `.v` next to the master under `rtl/`.
-- **`testbench/`** will host the UVM verification environment in SystemVerilog (`.sv`): agents, sequences, scoreboard, and the `tb_top` that instantiates the DUT from `rtl/`.
-- **`vlsi/`** hosts the back-end **ASIC** flow (OpenLane + Sky130, RTL→GDSII): see `vlsi/README.md` for a step-by-step on macOS Apple Silicon and `vlsi/openlane/config.json` for the design configuration.
+- **`rtl/`** holds one module per file. The master `rtl/Micro.v` `` `include ``s the eight leaf modules (`clock_divider`, `clock_segundos`, `tiempo`, `audio`, `sonido_final`, `timer`, `estado`, `decoder`) and defines the top-level `Micro`.
+- **`testbench/`** contains the Icarus regression (`micro_icarus_tb.sv`), the UVM environment (`micro_uvm_tb.sv`), the cocotb suite (`testbench/cocotb/`), and a flattened EDA Playground package (`testbench/eda_playground/`).
+- **`vlsi/`** hosts the back-end ASIC flow (OpenLane + Sky130, RTL→GDSII). See `vlsi/README.md`.
+
+## Build & Test
+
+Compile/synthesize **only** `rtl/Micro.v` with `rtl/` on the include path; the `` `include ``s pull in the leaf modules. For Vivado, set the part to `xc7a100tcsg324-1` and add `rtl/` as an *include directory*.
+
+- **Icarus regression:** `iverilog -g2012 -Wall -I rtl -s micro_icarus_tb -o /tmp/micro_icarus_tb.vvp rtl/Micro.v testbench/micro_icarus_tb.sv && vvp /tmp/micro_icarus_tb.vvp`
+- **cocotb regression:** `cd testbench/cocotb && make SIM=icarus` (or `SIM=verilator`)
+- **UVM:** needs a UVM-capable simulator (xsim, Questa, VCS, Xcelium); in the browser, paste the `testbench/eda_playground/` package.
 
 ## Authors
 
