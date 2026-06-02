@@ -9,6 +9,7 @@
 //   8=mantequilla 9=pizza 10=100W 11=350W 12=700W.
 // Entradas:
 //   clk          - reloj de la FSM.
+//   rst          - reset asincrono activo-alto (estado inicial: IDLE = 5).
 //   start        - inicia el ciclo (carga state_finish).
 //   cancel       - cancela y vuelve a IDLE.
 //   sec_60/sec_10/sec_1 - seleccionan los timers ajustables.
@@ -20,6 +21,7 @@
 // =============================================================================
 module estado(
     input  wire       clk,
+    input  wire       rst,
     input  wire       start,
     input  wire       cancel,
     input  wire       sec_60,
@@ -35,11 +37,13 @@ module estado(
     input  wire       boton_350,
     input  wire       boton_700,
 
-    output reg  [3:0] state = 4'd5,   // IDLE inicial
+    output reg  [3:0] state,
     input  wire [3:0] state_finish
 );
-    always @(posedge clk) begin
-        if (start) begin
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            state <= 4'd5;   // IDLE inicial
+        end else if (start) begin
             state <= state_finish;
         end else if (cancel) begin
             state <= 5;

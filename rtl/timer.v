@@ -9,6 +9,8 @@
 //   pausan y cancelan.
 // Entradas:
 //   clk_s            - base de tiempo de 1 Hz.
+//   rst              - reset asincrono activo-alto (cuentas a su valor por
+//                      defecto, state_finish = IDLE = 5).
 //   button_s_60/button_s_10/button_s_1 - acumulan 60/10/1 s al pulsar.
 //   descongelar/palomitas/mantequilla/pizza - cargan el preset de comida.
 //   state            - modo actual (de 'estado').
@@ -21,13 +23,10 @@
 //     segundo_pizza_out - cuentas de los presets de comida (6b).
 //   state_finish     - estado realimentado a 'estado' (fin de cuenta / IDLE).
 //   finish_sound     - pide el aviso de fin de ciclo a sonido_final.
-// Notas: se eliminaron los puertos display_100/350/700 y los registros
-//   local_100/350/700 (codigo muerto: el decoder los declaraba pero nunca los
-//   leia; la potencia se dibuja con patrones fijos). Solo se conserva la
-//   asignacion de state_finish para los estados 10/11/12.
 // =============================================================================
 module timer(
     input  wire        clk_s,
+    input  wire        rst,
 
     input  wire        button_s_60,
     input  wire        button_s_10,
@@ -48,39 +47,68 @@ module timer(
     output reg  [5:0]  segundo_pizza_out,
 
     input  wire [3:0]  state,
-    output reg  [3:0]  state_finish = 4'd5,   // IDLE inicial
+    output reg  [3:0]  state_finish,
 
     input  wire        activation_sound,
     output reg         finish_sound,
     input  wire        start,
     input  wire        cancel
 );
-    reg [10:0] segundo_60 = 60;
-    reg [10:0] segundo_10 = 10;
-    reg [10:0] segundo_1  = 1;
+    reg [10:0] segundo_60;
+    reg [10:0] segundo_10;
+    reg [10:0] segundo_1;
 
-    reg [5:0] segundo_descongelar = 20;
-    reg [5:0] segundo_palomitas   = 30;
-    reg [5:0] segundo_mantequilla = 5;
-    reg [5:0] segundo_pizza       = 15;
+    reg [5:0] segundo_descongelar;
+    reg [5:0] segundo_palomitas;
+    reg [5:0] segundo_mantequilla;
+    reg [5:0] segundo_pizza;
 
     // Latches: marcan que temporizador esta activo.
-    reg active_60 = 0, active_10 = 0, active_1 = 0;
-    reg active_descongelar = 0, active_palomitas = 0, active_mantequilla = 0, active_pizza = 0;
+    reg active_60, active_10, active_1;
+    reg active_descongelar, active_palomitas, active_mantequilla, active_pizza;
 
     reg [2:0]  counter;
     reg [2:0]  cancel_count;
-    reg        finish_count = 0;
+    reg        finish_count;
     reg [3:0]  last_state;
-    reg [10:0] maximo_10 = 10;   // tope para no recargar por encima del valor fijado
-    reg [10:0] maximo_60 = 60;
-    reg [10:0] maximo_1  = 1;
+    reg [10:0] maximo_10;   // tope para no recargar por encima del valor fijado
+    reg [10:0] maximo_60;
+    reg [10:0] maximo_1;
 
-    initial begin
-        finish_sound = 0;
-    end
-
-    always @(posedge clk_s) begin
+    always @(posedge clk_s or posedge rst) begin
+      if (rst) begin
+        // Valores por defecto del panel: IDLE y cuentas base.
+        state_finish            <= 4'd5;   // IDLE inicial
+        finish_sound            <= 1'b0;
+        segundo_60              <= 60;
+        segundo_10              <= 10;
+        segundo_1               <= 1;
+        segundo_descongelar     <= 20;
+        segundo_palomitas       <= 30;
+        segundo_mantequilla     <= 5;
+        segundo_pizza           <= 15;
+        active_60               <= 1'b0;
+        active_10               <= 1'b0;
+        active_1                <= 1'b0;
+        active_descongelar      <= 1'b0;
+        active_palomitas        <= 1'b0;
+        active_mantequilla      <= 1'b0;
+        active_pizza            <= 1'b0;
+        counter                 <= 0;
+        cancel_count            <= 0;
+        finish_count            <= 1'b0;
+        last_state              <= 4'd5;
+        maximo_10               <= 10;
+        maximo_60               <= 60;
+        maximo_1                <= 1;
+        segundo_60_out          <= 60;
+        segundo_10_out          <= 10;
+        segundo_1_out           <= 1;
+        segundo_descongelar_out <= 20;
+        segundo_palomitas_out   <= 30;
+        segundo_mantequilla_out <= 5;
+        segundo_pizza_out       <= 15;
+      end else begin
         // Temporiza la senal de alarma (finish_sound).
         if (counter == 6) begin
             finish_sound = activation_sound;
@@ -291,5 +319,6 @@ module timer(
             end
         end
         segundo_pizza_out <= segundo_pizza;
+      end
     end
 endmodule

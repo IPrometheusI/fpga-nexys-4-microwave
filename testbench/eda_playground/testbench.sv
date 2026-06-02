@@ -1530,6 +1530,7 @@ module tb_top;
     import micro_uvm_pkg::*;
 
     logic clk;
+    logic rst;
 
     initial begin
         clk = 1'b0;
@@ -1537,10 +1538,18 @@ module tb_top;
 
     always #5 clk = ~clk;  // 100 MHz nominal.
 
+    // Reset asincrono: activo al arranque, se libera antes de run_test.
+    initial begin
+        rst = 1'b1;
+        #25;
+        rst = 1'b0;
+    end
+
     micro_if tb_if(clk);
 
     Micro dut (
         .clk(clk),
+        .rst(rst),
         .displays(tb_if.displays),
         .segments(tb_if.segments),
         .up_start(tb_if.up_start),

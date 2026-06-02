@@ -2,56 +2,46 @@
 
 Guía paso a paso, **para macOS Apple Silicon (M-series)**, para sintetizar e
 implementar físicamente el diseño `Micro` como un **ASIC** usando el flujo
-open-source **OpenLane + PDK SkyWater Sky130**.
+open-source **OpenLane + PDK SkyWater Sky130**. El resultado es un `GDSII`
+(`.gds`) — las máscaras del chip, listas para mandar a un *shuttle* (tape-out).
 
 > Esta guía describe comandos de la documentación oficial de OpenLane. **No se
-> ejecutó en este repo** (el flujo necesita ~30 GB de PDK/imágenes y Docker/Nix
-> que no están instalados aquí). Trátala como receta validada por su origen, no
+> ejecutó en este repo** (el flujo necesita ~30 GB de PDK/imágenes y Nix, que no
+> están instalados aquí). Trátala como receta validada por su origen, no
 > como algo ya corrido en esta máquina.
 
 ---
 
-## 0. FPGA ≠ ASIC — qué estás haciendo
+## 1. Antes de empezar: el RTL frente al silicio
 
-Hay **dos** caminos físicos distintos para este RTL, no los confundas:
+El RTL ya viene **optimizado para síntesis**: la
+antigua ROM `segment_table` se reemplazó por una función combinacional `seg7()`,
+se eliminó el código muerto y los contadores se ajustaron a su ancho mínimo. Aun
+así quedan detalles que conviene conocer (y son material honesto para un
+informe). El flujo OpenLane igual va a **generar el GDS**, pero:
 
-| | **FPGA** (lo original del proyecto) | **ASIC** (esta guía, carpeta `vlsi/`) |
-|---|---|---|
-| Herramienta | Xilinx Vivado | OpenLane + Sky130 |
-| Resultado | `bitstream` (.bit) | `GDSII` (.gds) — las máscaras del chip |
-| "Fabricar" | Cargar el .bit en la **Nexys 4** | Mandar el .gds a un **shuttle** (Sky130) |
-| Reprogramable | Sí | No — es silicio físico |
+1. **Reset asíncrono `rst` (activo-alto).** El diseño expone un puerto `rst`: en
+   alto fuerza, de forma asíncrona, el estado de arranque de **todos** los
+   registros (reloj a 19:52:04, FSM en IDLE, cuentas a su valor por defecto). Así
+   el estado inicial del silicio queda **garantizado** y ya no depende de los
+   valores `initial`, que un ASIC genérico no respeta. Se eligió asíncrono (y no
+   síncrono) porque varios registros se cargan con relojes derivados muy lentos
+   (`clk_s` a 1 Hz): un reset síncrono tardaría hasta ~1 s en propagarse a esos
+   dominios. El reset está **verificado** por la regresión Icarus (task
+   `run_reset_test` en `testbench/micro_icarus_tb.sv`): asierta `rst` en plena
+   actividad y comprueba que todos los registros visibles vuelven a su valor de
+   arranque.
+   → Para un tape-out con rigor conviene **sincronizar la des-aserción** de `rst`
+   en cada dominio de reloj (*reset synchronizer*), para evitar violaciones de
+   recovery/removal; la aserción puede seguir siendo asíncrona.
 
-Si lo que querés es **verlo funcionar en tu placa**, ese es el flujo FPGA (Vivado),
-no este. Esta carpeta es para **diseñar el chip propiamente dicho** (tape-out).
+2. **Relojes derivados por división** (`clk_s`, `clk_out`, `clk_400`, …) con
+   contadores grandes (`DIVISOR = 50_000_000` en `clock_segundos`). Para STA
+   estricta deberían declararse como *generated clocks* en el SDC; esta guía usa
+   el flujo básico (solo el reloj principal `clk`). Esos contadores son hoy el
+   mayor consumidor de **área** del diseño.
 
----
-
-## 1. Antes de empezar: limitaciones del RTL para ASIC
-
-El diseño nació para FPGA, así que hay cosas que **funcionan en FPGA pero no se
-traducen directo a silicio**. El flujo OpenLane igual va a **generar el GDS**,
-pero conviene que las conozcas (y son material honesto para un informe):
-
-1. **No hay señal de reset.** Los registros se inicializan con `reg = valor`
-   (p.ej. `state = 4'd5`). En FPGA eso lo aplica el *Global Set/Reset* al cargar
-   el bitstream; en un **ASIC genérico no existe ese mecanismo**, así que esos
-   valores iniciales **no garantizan** el estado de arranque del silicio. Para un
-   tape-out real habría que **añadir un puerto `rst`** y resetear los FF.
-   → Para *este ejercicio de flujo*, OpenLane sintetiza igual (Yosys ignora o
-   aproxima los `initial`), pero el chip arrancaría en estado indefinido.
-
-2. **`segment_table` (963 entradas × 10 bits).** Es una ROM grande y muy
-   redundante (los dígitos 0–9 repetidos cientos de veces). Se sintetiza como
-   lógica/ROM → ocupa **área** y puede alargar la síntesis. Funciona, pero no es
-   eficiente para silicio.
-
-3. **Relojes derivados por división** (`clk_s`, `clk_out`, `clk_400`, …) con
-   contadores enormes (`DIVISOR = 50_000_000`). Para STA estricta deberían
-   declararse como *generated clocks* en el SDC; esta guía usa el flujo básico
-   (solo el reloj principal `clk`). Los contadores grandes también suman área.
-
-4. **`clk` a 100 MHz en Sky130 (130 nm).** Es alcanzable para esta lógica, pero
+3. **`clk` a 100 MHz en Sky130 (130 nm).** Es alcanzable para esta lógica, pero
    si la STA no cierra, se relaja `CLOCK_PERIOD` (ver más abajo).
 
 Ninguna de estas impide **completar el flujo y obtener un GDS**; solo afectan la
@@ -66,8 +56,8 @@ calidad/realismo del resultado.
 - **Sky130 PDK** (`sky130A`, librería estándar `sky130_fd_sc_hd`).
 - Config del diseño ya provista: **`vlsi/openlane/config.json`**.
 
-Tu Mac (**M4, arm64, 16 GB, ~85 GB libres**) sirve. Recomiendo la ruta **Nix**
-porque corre **nativo en Apple Silicon** (sin emular x86, mucho más rápido).
+Tu Mac (**M4, arm64, 16 GB, ~85 GB libres**) sirve. Usamos **Nix**: corre
+**nativo en Apple Silicon** (sin emular x86, sin Docker).
 
 ---
 
@@ -80,7 +70,7 @@ df -h /
 
 ---
 
-## 4. Ruta A (recomendada para M4) — OpenLane 2 con Nix
+## 4. OpenLane 2 con Nix (nativo en Apple Silicon)
 
 Nix instala todas las herramientas compiladas para `aarch64-darwin`: **sin Docker,
 sin emulación**.
@@ -124,38 +114,7 @@ config con todos los resultados.
 
 ---
 
-## 5. Ruta B (alternativa) — Docker vía Colima (emulación x86)
-
-Si preferís Docker en vez de Nix. En Apple Silicon, las imágenes de OpenLane son
-x86, así que se emulan (más lento, pero funciona para un diseño de este tamaño).
-
-```bash
-# Docker CLI + máquina Linux liviana (Colima), todo por brew
-brew install colima docker
-
-# VM en modo x86_64 para las imágenes de OpenLane (emulación). Dale RAM:
-colima start --arch x86_64 --cpu 4 --memory 10 --disk 60
-
-docker info   # confirmá que responde
-```
-
-Luego, con OpenLane 2 en modo dockerizado:
-
-```bash
-cd ~/ && git clone https://github.com/efabless/openlane2.git && cd openlane2
-python3 -m venv venv && source venv/bin/activate
-pip install openlane
-
-# El flag --dockerized usa la imagen con todas las herramientas:
-openlane --dockerized /ruta/al/repo/.../vlsi/openlane/config.json
-```
-
-> Nota M4: si una herramienta crashea bajo emulación, esa es la señal para pasarte
-> a la **Ruta A (Nix)**, que es nativa.
-
----
-
-## 6. La configuración del diseño (`vlsi/openlane/config.json`)
+## 5. La configuración del diseño (`vlsi/openlane/config.json`)
 
 Ya está lista. Lo esencial:
 
@@ -179,10 +138,12 @@ Ya está lista. Lo esencial:
 - `FP_CORE_UTIL` / `PL_TARGET_DENSITY`: dejan que OpenLane dimensione el área
   automáticamente (40 % de utilización). Si el place falla por congestión, bajá
   la utilización (p.ej. `FP_CORE_UTIL: 30`).
+- `rst` es un puerto de entrada normal (reset asíncrono activo-alto); el flujo
+  básico no necesita declararlo en el SDC.
 
 ---
 
-## 7. Qué mirar en los resultados
+## 6. Qué mirar en los resultados
 
 Tras correr, dentro de `runs/<fecha>/` (OpenLane 2):
 
@@ -209,7 +170,7 @@ hallazgo (y se discuten relajando el reloj o anotando los dominios derivados).
 
 ---
 
-## 8. Si algo falla (atajos de diagnóstico)
+## 7. Si algo falla (atajos de diagnóstico)
 
 - **Síntesis falla por los `` `include ``** → usa el RTL aplanado en un solo
   archivo: cambiá `VERILOG_FILES` a `["dir::../../testbench/eda_playground/design.sv"]`
@@ -217,18 +178,18 @@ hallazgo (y se discuten relajando el reloj o anotando los dominios derivados).
 - **Place sin convergencia / congestión** → bajá `FP_CORE_UTIL` a 30 y
   `PL_TARGET_DENSITY` a 0.35.
 - **Setup violado** → subí `CLOCK_PERIOD`.
-- **La ROM `segment_table` explota el área/tiempo** → es esperable; es la mayor
-  oportunidad de optimización del RTL (reemplazarla por un decodificador de 7
-  segmentos real en vez de una tabla de 963 entradas).
+- **El área crece más de lo esperado** → revisá los contadores de los divisores de
+  reloj (`DIVISOR = 50_000_000` infiere ~26 bits por cada uno); son el mayor
+  consumidor de área. Reducir el set de relojes derivados es la palanca principal.
 
 ---
 
-## 9. Próximo nivel: fabricarlo de verdad
+## 8. Próximo nivel: fabricarlo de verdad
 
 - **Tiny Tapeout** (<https://tinytapeout.com>) — la vía más barata y accesible para
   tape-out real de diseños pequeños en Sky130 (shuttle compartido). Requiere
-  adaptar el diseño a su plantilla de pines y a su límite de área (la
-  `segment_table` y la falta de reset habría que resolverlas primero).
+  adaptar el diseño a su plantilla de pines y a su límite de área (recortar los
+  contadores de los divisores de reloj es lo primero).
 - **Efabless / Google MPW** (cuando hay shuttles abiertos) — para diseños más
   grandes con el harness Caravel.
 

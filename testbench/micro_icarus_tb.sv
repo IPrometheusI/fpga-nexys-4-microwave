@@ -23,6 +23,7 @@ module micro_icarus_tb;
     localparam int ST_P700        = 12;
 
     reg clk;
+    reg rst;
 
     wire [7:0] displays;
     wire [6:0] segments;
@@ -63,6 +64,7 @@ module micro_icarus_tb;
 
     Micro dut (
         .clk(clk),
+        .rst(rst),
         .displays(displays),
         .segments(segments),
         .up_start(up_start),
@@ -88,6 +90,13 @@ module micro_icarus_tb;
 
     initial clk = 1'b0;
     always #5 clk = ~clk;
+
+    // Reset asincrono: activo al arranque, se libera antes del estimulo.
+    initial begin
+        rst = 1'b1;
+        #25;
+        rst = 1'b0;
+    end
 
     initial fast_clk_s = 1'b0;
     initial fast_clk_out = 1'b0;
@@ -428,6 +437,56 @@ module micro_icarus_tb;
         end
     endtask
 
+    // -------------------------------------------------------------------------
+    // Task: run_reset_test
+    // Descripcion: Verifica el reset asincrono. Lleva el DUT a un estado activo
+    //   (timer de 60 s con el reloj de pared ya avanzado), comprueba que esta
+    //   fuera de reposo, asierta rst y comprueba que TODOS los registros visibles
+    //   vuelven a su valor de arranque (IDLE, cuentas por defecto, reloj a
+    //   19:52:04, displays/segmentos apagados). Luego libera rst.
+    // Entradas: ninguna.
+    // Salidas: ninguna (acumula resultados en checks/errors).
+    // -------------------------------------------------------------------------
+    task automatic run_reset_test;
+        begin
+            // 1) Sacar el DUT del estado de arranque.
+            press_cmd(3, 4);          // entra al timer de 60 s (state = SEC60)
+            wait_cycles(40);          // deja avanzar el reloj de pared (clk_s)
+
+            // 2) Confirmar que NO esta en el estado de arranque.
+            check(dut.state !== 4'd5,
+                  $sformatf("pre-reset: state deberia estar fuera de IDLE, observado=%0d", dut.state));
+            check(dut.segundo_out !== 6'd4,
+                  "pre-reset: el reloj de pared deberia haber avanzado desde 4");
+
+            // 3) Asertar el reset asincrono.
+            rst = 1'b1;
+            wait_cycles(3);
+
+            // 4) Todo debe haber vuelto al estado de arranque.
+            check(dut.state === 4'd5,            "reset: state -> IDLE (5)");
+            check(dut.state_finish === 4'd5,     "reset: state_finish -> IDLE (5)");
+            check(dut.segundo_60_out === 11'd60, "reset: segundo_60_out -> 60");
+            check(dut.segundo_10_out === 11'd10, "reset: segundo_10_out -> 10");
+            check(dut.segundo_1_out  === 11'd1,  "reset: segundo_1_out -> 1");
+            check(dut.segundo_descongelar_out === 6'd20, "reset: descongelar -> 20");
+            check(dut.segundo_palomitas_out   === 6'd30, "reset: palomitas -> 30");
+            check(dut.segundo_mantequilla_out === 6'd5,  "reset: mantequilla -> 5");
+            check(dut.segundo_pizza_out       === 6'd15, "reset: pizza -> 15");
+            check(dut.segundo_out === 6'd4,  "reset: reloj segundo -> 4");
+            check(dut.minuto_out  === 6'd52, "reset: reloj minuto -> 52");
+            check(dut.hora_out    === 5'd19, "reset: reloj hora -> 19");
+            check(dut.displays === 8'b11111111, "reset: displays deshabilitados");
+            check(dut.segments === 7'b1111111,  "reset: segments apagados");
+
+            // 5) Liberar el reset y dejar el panel en reposo.
+            rst = 1'b0;
+            clear_inputs();
+            wait_cycles(4);
+            expect_state(ST_IDLE, "post-reset en reposo");
+        end
+    endtask
+
     integer i;
 
     initial begin
@@ -452,6 +511,7 @@ module micro_icarus_tb;
         clear_inputs();
         wait_cycles(10);
         run_directed_regression();
+        run_reset_test();
         wait_cycles(100);
 
         $display("ICARUS_COVERAGE states idle/sec60/sec10/sec1/food/power = %0d %0d %0d %0d / %0d%0d%0d%0d / %0d%0d%0d",

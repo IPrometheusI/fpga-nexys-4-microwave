@@ -9,6 +9,7 @@
 // Entradas:
 //   number  - indice del display activo en el barrido (0-7).
 //   clk_out - reloj de multiplexado.
+//   rst     - reset asincrono activo-alto (displays y segments apagados).
 //   state   - modo actual; decide la fuente de datos a mostrar.
 //   segundo_out/minuto_out/hora_out - reloj de pared.
 //   segundo_60_out/segundo_10_out/segundo_1_out - cuentas de los timers.
@@ -17,16 +18,14 @@
 // Salidas:
 //   displays - seleccion one-hot activo-bajo del digito activo (8 bits).
 //   segments - patron de 7 segmentos del digito activo.
-// Notas: en vez de la ROM segment_table[0:962] (~9.6 kbit) se usa la funcion
-//   seg7() + extraccion de digito con % 10 (equivalente y correcto fuera de
-//   rango). Se eliminaron los puertos display_100/350/700 (nunca leidos).
 // =============================================================================
 module decoder(
     input  wire [3:0]  number,
     input  wire        clk_out,
+    input  wire        rst,
 
-    output reg  [7:0]  displays = 8'b11111111,
-    output reg  [6:0]  segments = 7'b1111111,
+    output reg  [7:0]  displays,
+    output reg  [6:0]  segments,
 
     input  wire [5:0]  segundo_out,
     input  wire [5:0]  minuto_out,
@@ -75,7 +74,11 @@ module decoder(
         end
     endfunction
 
-    always @(posedge clk_out) begin
+    always @(posedge clk_out or posedge rst) begin
+      if (rst) begin
+        displays <= 8'b11111111;   // todos los digitos deshabilitados
+        segments <= 7'b1111111;    // todos los segmentos apagados
+      end else begin
         // Digito activo (one-hot activo-bajo) segun number.
         case (number)
             0: displays <= 8'b11111110;
@@ -193,5 +196,6 @@ module decoder(
         if (number == 4 && state == 9) segments <= OFF;
         if (number == 5 && state == 9) segments <= OFF;
         if (number == 6 && state == 9) segments <= OFF;
+      end
     end
 endmodule

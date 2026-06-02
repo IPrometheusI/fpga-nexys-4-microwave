@@ -2,21 +2,11 @@
 
 // Simulador de horno de microondas. Top-level: Micro.
 // Plataforma: Digilent Nexys 4 (Xilinx Artix-7, xc7a100tcsg324-1).
-//
-// RTL con el menor hardware inferido posible (ver OPTIMIZACIONES.md). Resumen de
-// las decisiones de dimensionamiento mas relevantes:
-//   - decoder: en vez de una ROM segment_table[0:962] (~9.6 kbit), funcion
-//              combinacional seg7() + extraccion de digito con % 10.
-//   - timer:   sin display_100/350/700 ni local_100/350/700 (eran codigo muerto).
-//   - audio:   bttn_state 9 bits -> bttn_active 1 bit; bttn_counter 13 -> 12 bits.
-//   - relojes: contadores ajustados a su ancho minimo y comparaciones == .
-//
 // Archivo MASTER: incluye cada modulo hoja (uno por archivo en rtl/) y define el
 // top-level Micro. Para compilar/sintetizar anadir SOLO este archivo con rtl/ en
 // la ruta de busqueda de includes (iverilog -I rtl ; verilator +incdir+rtl ;
 // Vivado: anadir rtl/ como "include directory"). No anadir tambien los demas .v,
 // o se definirian los modulos dos veces.
-// Texto ASCII; comentarios en espanol sin acentos.
 `include "clock_divider.v"
 `include "clock_segundos.v"
 `include "tiempo.v"
@@ -37,6 +27,8 @@
 //   explicito (u_*) para compilar tanto en Vivado como en iverilog.
 // Entradas:
 //   clk          - reloj de 100 MHz de la placa.
+//   rst          - reset asincrono activo-alto; fija el estado de arranque de
+//                  todos los submodulos.
 //   up_start     - boton iniciar.
 //   right_60     - boton +60 s.
 //   down_cancel  - boton cancelar.
@@ -56,6 +48,7 @@
 // =============================================================================
 module Micro(
     input  wire       clk,
+    input  wire       rst,
 
     output wire [7:0] displays,
     output wire [6:0] segments,
@@ -106,7 +99,7 @@ module Micro(
     wire activacion_out;
     wire [3:0] state;
     wire [3:0] state_finish;   // salida de timer que realimenta a 'estado'
-    reg  [3:0] number = 0;
+    reg  [3:0] number;
 
     // Bus de botones consumido por audio.
     wire [8:0] buttons;
@@ -115,11 +108,13 @@ module Micro(
 
     clock_segundos u_clock_segundos (
         .clk_in(clk),
+        .rst(rst),
         .clk_s(clk_s)
     );
 
     clock_divider u_clock_divider (
         .clk_in(clk),
+        .rst(rst),
         .clk_out(clk_out),
         .clk_400Hz(clk_400),
         .clk_1kHz(clk_1000),
@@ -128,6 +123,7 @@ module Micro(
 
     tiempo u_tiempo (
         .clk_s(clk_s),
+        .rst(rst),
         .segundo_out(segundo_out),
         .minuto_out(minuto_out),
         .hora_out(hora_out),
@@ -139,6 +135,7 @@ module Micro(
 
     estado u_estado (
         .clk(clk),
+        .rst(rst),
         .start(up_start),
         .cancel(down_cancel),
         .sec_60(right_60),
@@ -158,6 +155,7 @@ module Micro(
 
     timer u_timer (
         .clk_s(clk_s),
+        .rst(rst),
         .button_s_60(right_60),
         .button_s_10(center_10),
         .button_s_1(left_1),
@@ -183,6 +181,7 @@ module Micro(
 
     sonido_final u_sonido_final (
         .clk_s(clk_s),
+        .rst(rst),
         .activacion(finish_sound),
         .leds(leds),
         .activacion_out(activacion_out)
@@ -190,6 +189,7 @@ module Micro(
 
     audio u_audio (
         .clk(clk_out),
+        .rst(rst),
         .clk_1(clk_400),
         .clk_2(clk_10k),
         .clk_3(clk_1000),
@@ -203,6 +203,7 @@ module Micro(
     decoder u_decoder (
         .number(number),
         .clk_out(clk_out),
+        .rst(rst),
         .displays(displays),
         .segments(segments),
 
@@ -222,8 +223,9 @@ module Micro(
     );
 
     // Ciclo 0..7 que refresca cada display por turnos.
-    always @(posedge clk_out) begin
-        number <= (number == 7) ? 0 : number + 1;
+    always @(posedge clk_out or posedge rst) begin
+        if (rst) number <= 0;
+        else     number <= (number == 7) ? 0 : number + 1;
     end
 
 endmodule

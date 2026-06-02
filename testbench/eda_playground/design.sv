@@ -13,18 +13,16 @@
 //   para el multiplexado de displays y la generacion de tonos de audio.
 // Entradas:
 //   clk_in - reloj de 100 MHz de la placa Nexys 4.
+//   rst    - reset asincrono activo-alto (pone los relojes y contadores a 0).
 // Salidas:
 //   clk_out   - ~1 kHz, refresco/mux de los displays de 7 segmentos.
 //   clk_400Hz - tono de coccion (audio).
 //   clk_1kHz  - tono de audio.
 //   clk_10k   - alarma de fin de ciclo.
-// Notas: cada contador se ajusta a su ancho minimo y compara con == en vez de >=
-//   (avanza de uno en uno y se reinicia al tope, nunca lo sobrepasa; == es
-//   equivalente y mas barato). Topes: counter 49999/16b, counter2 250000/18b,
-//   counter3 20000/15b, counter4 15000/14b.
 // =============================================================================
 module clock_divider(
     input  wire clk_in,
+    input  wire rst,
     output reg  clk_out,
     output reg  clk_400Hz,
     output reg  clk_1kHz,
@@ -32,32 +30,43 @@ module clock_divider(
 );
     parameter DIVISOR = 50000;
 
-    reg [15:0] counter  = 0;
-    reg [17:0] counter2 = 0;
-    reg [14:0] counter3 = 0;
-    reg [13:0] counter4 = 0;
+    reg [15:0] counter;
+    reg [17:0] counter2;
+    reg [14:0] counter3;
+    reg [13:0] counter4;
 
-    always @(posedge clk_in) begin
-        counter  <= counter  + 1;
-        counter2 <= counter2 + 1;
-        counter3 <= counter3 + 1;
-        counter4 <= counter4 + 1;
-
-        if (counter == (DIVISOR-1)) begin
-            counter <= 0;
-            clk_out <= ~clk_out;
-        end
-        if (counter2 == 250000) begin
+    always @(posedge clk_in or posedge rst) begin
+        if (rst) begin
+            counter   <= 0;
             counter2  <= 0;
-            clk_400Hz <= ~clk_400Hz;
-        end
-        if (counter3 == 20000) begin
-            counter3 <= 0;
-            clk_1kHz <= ~clk_1kHz;
-        end
-        if (counter4 == 15000) begin
-            counter4 <= 0;
-            clk_10k  <= ~clk_10k;
+            counter3  <= 0;
+            counter4  <= 0;
+            clk_out   <= 1'b0;
+            clk_400Hz <= 1'b0;
+            clk_1kHz  <= 1'b0;
+            clk_10k   <= 1'b0;
+        end else begin
+            counter  <= counter  + 1;
+            counter2 <= counter2 + 1;
+            counter3 <= counter3 + 1;
+            counter4 <= counter4 + 1;
+
+            if (counter == (DIVISOR-1)) begin
+                counter <= 0;
+                clk_out <= ~clk_out;
+            end
+            if (counter2 == 250000) begin
+                counter2  <= 0;
+                clk_400Hz <= ~clk_400Hz;
+            end
+            if (counter3 == 20000) begin
+                counter3 <= 0;
+                clk_1kHz <= ~clk_1kHz;
+            end
+            if (counter4 == 15000) begin
+                counter4 <= 0;
+                clk_10k  <= ~clk_10k;
+            end
         end
     end
 endmodule
@@ -69,25 +78,29 @@ endmodule
 //   de tiempo de "un segundo" que consumen los modulos tiempo y timer.
 // Entradas:
 //   clk_in - reloj de 100 MHz de la placa Nexys 4.
+//   rst    - reset asincrono activo-alto (pone clk_s y el contador a 0).
 // Salidas:
 //   clk_s  - reloj de 1 Hz (base de un segundo).
-// Notas: el contador llega a DIVISOR-1 (49_999_999) en 26 bits (antes 29) y usa
-//   == en vez de >= (avanza de uno en uno y se reinicia al tope: equivalente y
-//   mas barato).
 // =============================================================================
 module clock_segundos(
     input  wire clk_in,
+    input  wire rst,
     output reg  clk_s
 );
     parameter DIVISOR = 50000000;
 
-    reg [25:0] counter = 0;
+    reg [25:0] counter;
 
-    always @(posedge clk_in) begin
-        counter <= counter + 1;
-        if (counter == (DIVISOR-1)) begin
+    always @(posedge clk_in or posedge rst) begin
+        if (rst) begin
             counter <= 0;
-            clk_s   <= ~clk_s;
+            clk_s   <= 1'b0;
+        end else begin
+            counter <= counter + 1;
+            if (counter == (DIVISOR-1)) begin
+                counter <= 0;
+                clk_s   <= ~clk_s;
+            end
         end
     end
 endmodule
@@ -99,6 +112,7 @@ endmodule
 //   clk_s; con modify_hour/modify_min activo, plus/minus ajustan hora o minuto.
 // Entradas:
 //   clk_s       - base de tiempo de 1 Hz.
+//   rst         - reset asincrono activo-alto (reloj a 19:52:04).
 //   modify_hour - habilita el ajuste manual de la hora.
 //   modify_min  - habilita el ajuste manual del minuto.
 //   plus        - incrementa el campo en ajuste.
@@ -110,6 +124,7 @@ endmodule
 // =============================================================================
 module tiempo(
     input  wire       clk_s,
+    input  wire       rst,
     output reg  [5:0] segundo_out,
     output reg  [5:0] minuto_out,
     output reg  [4:0] hora_out,
@@ -118,11 +133,19 @@ module tiempo(
     input  wire       plus,
     input  wire       minus
 );
-    reg [5:0] segundo = 4;
-    reg [5:0] minuto  = 52;
-    reg [4:0] hora    = 19;
+    reg [5:0] segundo;
+    reg [5:0] minuto;
+    reg [4:0] hora;
 
-    always @(posedge clk_s) begin
+    always @(posedge clk_s or posedge rst) begin
+      if (rst) begin
+        segundo     <= 4;
+        minuto      <= 52;
+        hora        <= 19;
+        segundo_out <= 4;
+        minuto_out  <= 52;
+        hora_out    <= 19;
+      end else begin
         if ((modify_hour == 0) && (modify_min == 0)) begin
             segundo <= segundo + 1;
             if (segundo == 59) begin
@@ -153,6 +176,7 @@ module tiempo(
         segundo_out <= segundo;
         minuto_out  <= minuto;
         hora_out    <= hora;
+      end
     end
 endmodule
 
@@ -164,6 +188,7 @@ endmodule
 //   clk_2) > state != IDLE (tono de coccion, clk_1) > reposo.
 // Entradas:
 //   clk        - reloj de muestreo (clk_out).
+//   rst        - reset asincrono activo-alto (out=0, amplificador habilitado).
 //   clk_1      - 400 Hz, tono de coccion.
 //   clk_2      - 10 kHz, alarma de fin.
 //   clk_3      - 4 kHz, click de boton.
@@ -173,25 +198,30 @@ endmodule
 // Salidas:
 //   out    - senal PWM hacia el conector de audio.
 //   aud_sd - habilitacion del amplificador (1 = habilitado).
-// Notas: bttn_active (1 bit) reemplaza al antiguo bttn_state de 9 bits (solo se
-//   usaba como "!= 0"); bttn_counter cuenta hasta 4000 en 12 bits (antes 13).
 // =============================================================================
 module audio(
     input  wire       clk,
+    input  wire       rst,
     input  wire       clk_1,   // 400 Hz, tono de coccion
     input  wire       clk_2,   // 10 kHz, alarma de fin
     input  wire       clk_3,   // 4 kHz, click de boton
     input  wire [3:0] state,
-    output reg        out = 1'b0,
-    output reg        aud_sd = 1'b1,   // amplificador habilitado por defecto
+    output reg        out,
+    output reg        aud_sd,
     input  wire       activation,
     input  wire [8:0] buttons
 );
-    reg        bttn_active  = 1'b0;
-    reg [11:0] bttn_counter = 0;
+    reg        bttn_active;
+    reg [11:0] bttn_counter;
     wire counter_done = (bttn_counter >= 4_000);
 
-    always @(posedge clk) begin
+    always @(posedge clk or posedge rst) begin
+      if (rst) begin
+        out          <= 1'b0;
+        aud_sd       <= 1'b1;   // amplificador habilitado por defecto
+        bttn_active  <= 1'b0;
+        bttn_counter <= 0;
+      end else begin
         if (!bttn_active && (state != 5)) begin
             bttn_counter <= 0;
         end
@@ -214,6 +244,7 @@ module audio(
         end else begin
             aud_sd <= 1;
         end
+      end
     end
 endmodule
 
@@ -224,6 +255,7 @@ endmodule
 //   parpadea los LEDs hasta 6 veces y mantiene activacion_out en alto.
 // Entradas:
 //   clk_s      - base de tiempo de 1 Hz.
+//   rst        - reset asincrono activo-alto (apaga LEDs y aviso).
 //   activacion - solicita el aviso de fin (viene de timer.finish_sound).
 // Salidas:
 //   leds           - 16 LEDs que parpadean durante el aviso.
@@ -231,19 +263,19 @@ endmodule
 // =============================================================================
 module sonido_final(
     input  wire        clk_s,
+    input  wire        rst,
     input  wire        activacion,
     output reg  [15:0] leds,
     output reg         activacion_out
 );
-    reg [2:0] contador = 0;
+    reg [2:0] contador;
 
-    initial begin
-        leds           = 0;
-        activacion_out = 0;
-    end
-
-    always @(negedge clk_s) begin
-        if (activacion && contador < 6) begin
+    always @(negedge clk_s or posedge rst) begin
+        if (rst) begin
+            leds           <= 0;
+            contador       <= 0;
+            activacion_out <= 0;
+        end else if (activacion && contador < 6) begin
             leds           <= ~leds;
             contador       <= contador + 1;
             activacion_out <= 1;
@@ -265,6 +297,8 @@ endmodule
 //   pausan y cancelan.
 // Entradas:
 //   clk_s            - base de tiempo de 1 Hz.
+//   rst              - reset asincrono activo-alto (cuentas a su valor por
+//                      defecto, state_finish = IDLE = 5).
 //   button_s_60/button_s_10/button_s_1 - acumulan 60/10/1 s al pulsar.
 //   descongelar/palomitas/mantequilla/pizza - cargan el preset de comida.
 //   state            - modo actual (de 'estado').
@@ -277,13 +311,10 @@ endmodule
 //     segundo_pizza_out - cuentas de los presets de comida (6b).
 //   state_finish     - estado realimentado a 'estado' (fin de cuenta / IDLE).
 //   finish_sound     - pide el aviso de fin de ciclo a sonido_final.
-// Notas: se eliminaron los puertos display_100/350/700 y los registros
-//   local_100/350/700 (codigo muerto: el decoder los declaraba pero nunca los
-//   leia; la potencia se dibuja con patrones fijos). Solo se conserva la
-//   asignacion de state_finish para los estados 10/11/12.
 // =============================================================================
 module timer(
     input  wire        clk_s,
+    input  wire        rst,
 
     input  wire        button_s_60,
     input  wire        button_s_10,
@@ -304,39 +335,68 @@ module timer(
     output reg  [5:0]  segundo_pizza_out,
 
     input  wire [3:0]  state,
-    output reg  [3:0]  state_finish = 4'd5,   // IDLE inicial
+    output reg  [3:0]  state_finish,
 
     input  wire        activation_sound,
     output reg         finish_sound,
     input  wire        start,
     input  wire        cancel
 );
-    reg [10:0] segundo_60 = 60;
-    reg [10:0] segundo_10 = 10;
-    reg [10:0] segundo_1  = 1;
+    reg [10:0] segundo_60;
+    reg [10:0] segundo_10;
+    reg [10:0] segundo_1;
 
-    reg [5:0] segundo_descongelar = 20;
-    reg [5:0] segundo_palomitas   = 30;
-    reg [5:0] segundo_mantequilla = 5;
-    reg [5:0] segundo_pizza       = 15;
+    reg [5:0] segundo_descongelar;
+    reg [5:0] segundo_palomitas;
+    reg [5:0] segundo_mantequilla;
+    reg [5:0] segundo_pizza;
 
     // Latches: marcan que temporizador esta activo.
-    reg active_60 = 0, active_10 = 0, active_1 = 0;
-    reg active_descongelar = 0, active_palomitas = 0, active_mantequilla = 0, active_pizza = 0;
+    reg active_60, active_10, active_1;
+    reg active_descongelar, active_palomitas, active_mantequilla, active_pizza;
 
     reg [2:0]  counter;
     reg [2:0]  cancel_count;
-    reg        finish_count = 0;
+    reg        finish_count;
     reg [3:0]  last_state;
-    reg [10:0] maximo_10 = 10;   // tope para no recargar por encima del valor fijado
-    reg [10:0] maximo_60 = 60;
-    reg [10:0] maximo_1  = 1;
+    reg [10:0] maximo_10;   // tope para no recargar por encima del valor fijado
+    reg [10:0] maximo_60;
+    reg [10:0] maximo_1;
 
-    initial begin
-        finish_sound = 0;
-    end
-
-    always @(posedge clk_s) begin
+    always @(posedge clk_s or posedge rst) begin
+      if (rst) begin
+        // Valores por defecto del panel: IDLE y cuentas base.
+        state_finish            <= 4'd5;   // IDLE inicial
+        finish_sound            <= 1'b0;
+        segundo_60              <= 60;
+        segundo_10              <= 10;
+        segundo_1               <= 1;
+        segundo_descongelar     <= 20;
+        segundo_palomitas       <= 30;
+        segundo_mantequilla     <= 5;
+        segundo_pizza           <= 15;
+        active_60               <= 1'b0;
+        active_10               <= 1'b0;
+        active_1                <= 1'b0;
+        active_descongelar      <= 1'b0;
+        active_palomitas        <= 1'b0;
+        active_mantequilla      <= 1'b0;
+        active_pizza            <= 1'b0;
+        counter                 <= 0;
+        cancel_count            <= 0;
+        finish_count            <= 1'b0;
+        last_state              <= 4'd5;
+        maximo_10               <= 10;
+        maximo_60               <= 60;
+        maximo_1                <= 1;
+        segundo_60_out          <= 60;
+        segundo_10_out          <= 10;
+        segundo_1_out           <= 1;
+        segundo_descongelar_out <= 20;
+        segundo_palomitas_out   <= 30;
+        segundo_mantequilla_out <= 5;
+        segundo_pizza_out       <= 15;
+      end else begin
         // Temporiza la senal de alarma (finish_sound).
         if (counter == 6) begin
             finish_sound = activation_sound;
@@ -547,6 +607,7 @@ module timer(
             end
         end
         segundo_pizza_out <= segundo_pizza;
+      end
     end
 endmodule
 
@@ -560,6 +621,7 @@ endmodule
 //   8=mantequilla 9=pizza 10=100W 11=350W 12=700W.
 // Entradas:
 //   clk          - reloj de la FSM.
+//   rst          - reset asincrono activo-alto (estado inicial: IDLE = 5).
 //   start        - inicia el ciclo (carga state_finish).
 //   cancel       - cancela y vuelve a IDLE.
 //   sec_60/sec_10/sec_1 - seleccionan los timers ajustables.
@@ -571,6 +633,7 @@ endmodule
 // =============================================================================
 module estado(
     input  wire       clk,
+    input  wire       rst,
     input  wire       start,
     input  wire       cancel,
     input  wire       sec_60,
@@ -586,11 +649,13 @@ module estado(
     input  wire       boton_350,
     input  wire       boton_700,
 
-    output reg  [3:0] state = 4'd5,   // IDLE inicial
+    output reg  [3:0] state,
     input  wire [3:0] state_finish
 );
-    always @(posedge clk) begin
-        if (start) begin
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            state <= 4'd5;   // IDLE inicial
+        end else if (start) begin
             state <= state_finish;
         end else if (cancel) begin
             state <= 5;
@@ -630,6 +695,7 @@ endmodule
 // Entradas:
 //   number  - indice del display activo en el barrido (0-7).
 //   clk_out - reloj de multiplexado.
+//   rst     - reset asincrono activo-alto (displays y segments apagados).
 //   state   - modo actual; decide la fuente de datos a mostrar.
 //   segundo_out/minuto_out/hora_out - reloj de pared.
 //   segundo_60_out/segundo_10_out/segundo_1_out - cuentas de los timers.
@@ -638,16 +704,14 @@ endmodule
 // Salidas:
 //   displays - seleccion one-hot activo-bajo del digito activo (8 bits).
 //   segments - patron de 7 segmentos del digito activo.
-// Notas: en vez de la ROM segment_table[0:962] (~9.6 kbit) se usa la funcion
-//   seg7() + extraccion de digito con % 10 (equivalente y correcto fuera de
-//   rango). Se eliminaron los puertos display_100/350/700 (nunca leidos).
 // =============================================================================
 module decoder(
     input  wire [3:0]  number,
     input  wire        clk_out,
+    input  wire        rst,
 
-    output reg  [7:0]  displays = 8'b11111111,
-    output reg  [6:0]  segments = 7'b1111111,
+    output reg  [7:0]  displays,
+    output reg  [6:0]  segments,
 
     input  wire [5:0]  segundo_out,
     input  wire [5:0]  minuto_out,
@@ -696,7 +760,11 @@ module decoder(
         end
     endfunction
 
-    always @(posedge clk_out) begin
+    always @(posedge clk_out or posedge rst) begin
+      if (rst) begin
+        displays <= 8'b11111111;   // todos los digitos deshabilitados
+        segments <= 7'b1111111;    // todos los segmentos apagados
+      end else begin
         // Digito activo (one-hot activo-bajo) segun number.
         case (number)
             0: displays <= 8'b11111110;
@@ -814,12 +882,14 @@ module decoder(
         if (number == 4 && state == 9) segments <= OFF;
         if (number == 5 && state == 9) segments <= OFF;
         if (number == 6 && state == 9) segments <= OFF;
+      end
     end
 endmodule
 
 // --- Top-level: Micro (interconexion de todos los modulos) ---
 module Micro(
     input  wire       clk,
+    input  wire       rst,
 
     output wire [7:0] displays,
     output wire [6:0] segments,
@@ -870,7 +940,7 @@ module Micro(
     wire activacion_out;
     wire [3:0] state;
     wire [3:0] state_finish;   // salida de timer que realimenta a 'estado'
-    reg  [3:0] number = 0;
+    reg  [3:0] number;
 
     // Bus de botones consumido por audio.
     wire [8:0] buttons;
@@ -879,11 +949,13 @@ module Micro(
 
     clock_segundos u_clock_segundos (
         .clk_in(clk),
+        .rst(rst),
         .clk_s(clk_s)
     );
 
     clock_divider u_clock_divider (
         .clk_in(clk),
+        .rst(rst),
         .clk_out(clk_out),
         .clk_400Hz(clk_400),
         .clk_1kHz(clk_1000),
@@ -892,6 +964,7 @@ module Micro(
 
     tiempo u_tiempo (
         .clk_s(clk_s),
+        .rst(rst),
         .segundo_out(segundo_out),
         .minuto_out(minuto_out),
         .hora_out(hora_out),
@@ -903,6 +976,7 @@ module Micro(
 
     estado u_estado (
         .clk(clk),
+        .rst(rst),
         .start(up_start),
         .cancel(down_cancel),
         .sec_60(right_60),
@@ -922,6 +996,7 @@ module Micro(
 
     timer u_timer (
         .clk_s(clk_s),
+        .rst(rst),
         .button_s_60(right_60),
         .button_s_10(center_10),
         .button_s_1(left_1),
@@ -947,6 +1022,7 @@ module Micro(
 
     sonido_final u_sonido_final (
         .clk_s(clk_s),
+        .rst(rst),
         .activacion(finish_sound),
         .leds(leds),
         .activacion_out(activacion_out)
@@ -954,6 +1030,7 @@ module Micro(
 
     audio u_audio (
         .clk(clk_out),
+        .rst(rst),
         .clk_1(clk_400),
         .clk_2(clk_10k),
         .clk_3(clk_1000),
@@ -967,6 +1044,7 @@ module Micro(
     decoder u_decoder (
         .number(number),
         .clk_out(clk_out),
+        .rst(rst),
         .displays(displays),
         .segments(segments),
 
@@ -986,8 +1064,9 @@ module Micro(
     );
 
     // Ciclo 0..7 que refresca cada display por turnos.
-    always @(posedge clk_out) begin
-        number <= (number == 7) ? 0 : number + 1;
+    always @(posedge clk_out or posedge rst) begin
+        if (rst) number <= 0;
+        else     number <= (number == 7) ? 0 : number + 1;
     end
 
 endmodule

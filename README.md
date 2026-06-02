@@ -13,7 +13,7 @@ A Verilog simulation of a microwave oven control panel for the **Digilent Nexys 
 
 - **`rtl/`** holds one module per file. The master `rtl/Micro.v` `` `include ``s the eight leaf modules (`clock_divider`, `clock_segundos`, `tiempo`, `audio`, `sonido_final`, `timer`, `estado`, `decoder`) and defines the top-level `Micro`.
 - **`testbench/`** contains the Icarus regression (`micro_icarus_tb.sv`), the UVM environment (`micro_uvm_tb.sv`), and a flattened EDA Playground package (`testbench/eda_playground/`).
-- **`vlsi/`** hosts the back-end ASIC flow (OpenLane + Sky130, RTL→GDSII). See `vlsi/README.md`.
+- **`vlsi/`** hosts the back-end ASIC flow (OpenLane + Sky130, RTL→GDSII). See `vlsi/physical_design.md`.
 
 ## Build & Test
 
