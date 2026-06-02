@@ -1,10 +1,23 @@
 `timescale 1ns / 1ps
 
-// estado: FSM principal. Prioridad por flanco de clk: start (toma state_finish
-// de timer) > cancel (IDLE) > timers > comida > potencia. Sin entradas y con
-// state_finish == 5 vuelve a IDLE.
-// Codigos: 2=sec_60 3=sec_10 4=sec_1 5=IDLE 6=descongelar 7=palomitas
-//          8=mantequilla 9=pizza 10=100W 11=350W 12=700W.
+// =============================================================================
+// Modulo: estado
+// Descripcion: FSM principal. Por flanco de clk, prioridad: start (toma
+//   state_finish de timer) > cancel (IDLE) > timers > comida > potencia. Sin
+//   entradas y con state_finish == 5 vuelve a IDLE.
+//   Codigos de state: 2=sec_60 3=sec_10 4=sec_1 5=IDLE 6=descongelar 7=palomitas
+//   8=mantequilla 9=pizza 10=100W 11=350W 12=700W.
+// Entradas:
+//   clk          - reloj de la FSM.
+//   start        - inicia el ciclo (carga state_finish).
+//   cancel       - cancela y vuelve a IDLE.
+//   sec_60/sec_10/sec_1 - seleccionan los timers ajustables.
+//   descongelar/palomitas/mantequilla/pizza - presets de comida.
+//   boton_100/boton_350/boton_700 - niveles de potencia.
+//   state_finish - estado realimentado por timer (fin de cuenta / IDLE).
+// Salidas:
+//   state - codigo del modo actual (ver lista de codigos).
+// =============================================================================
 module estado(
     input  wire       clk,
     input  wire       start,

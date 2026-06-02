@@ -4,6 +4,16 @@
 // inicializados por el RTL) para que la simulacion avance; desactivar con
 // +define+MICRO_NO_FORCE_CLOCKS.
 
+// =============================================================================
+// Interface: micro_if
+// Descripcion: Interfaz de verificacion que agrupa las senales del DUT Micro y
+//   los probes jerarquicos (dut_*) muestreados desde tb_top. Define los clocking
+//   blocks drv_cb (estimulo) y mon_cb (muestreo) y las aserciones de legalidad.
+// Entradas:
+//   clk - reloj del testbench (100 MHz nominal).
+// Salidas: ninguna como puerto; expone las senales del DUT, los clocking blocks
+//   drv_cb/mon_cb y las tasks clear_inputs_* para el driver.
+// =============================================================================
 interface micro_if(input logic clk);
     logic [7:0]  displays;
     logic [6:0]  segments;
@@ -109,6 +119,13 @@ interface micro_if(input logic clk);
         input dut_segundo_pizza_out;
     endclocking
 
+    // -------------------------------------------------------------------------
+    // Task: clear_inputs_direct
+    // Descripcion: Pone a 0 todas las senales de estimulo del DUT por asignacion
+    //   directa (bloqueante), sin pasar por el clocking block.
+    // Entradas: ninguna.
+    // Salidas: ninguna (escribe las senales de la interfaz).
+    // -------------------------------------------------------------------------
     task automatic clear_inputs_direct();
         up_start             = 1'b0;
         right_60             = 1'b0;
@@ -128,6 +145,13 @@ interface micro_if(input logic clk);
         boton_700            = 1'b0;
     endtask
 
+    // -------------------------------------------------------------------------
+    // Task: clear_inputs_cb
+    // Descripcion: Pone a 0 todas las senales de estimulo a traves del clocking
+    //   block drv_cb (no bloqueante, sincronizado al reloj).
+    // Entradas: ninguna.
+    // Salidas: ninguna (escribe via drv_cb).
+    // -------------------------------------------------------------------------
     task automatic clear_inputs_cb();
         drv_cb.up_start           <= 1'b0;
         drv_cb.right_60           <= 1'b0;
@@ -174,6 +198,14 @@ endinterface
 
 `include "uvm_macros.svh"
 
+// =============================================================================
+// Paquete: micro_uvm_pkg
+// Descripcion: Empaqueta el entorno UVM del microondas: el enum de comandos
+//   micro_cmd_e, el item de secuencia, el sample y los componentes (sequencer,
+//   driver, monitor, coverage, scoreboard, agent, env), las secuencias y el test.
+// Entradas: ninguna (contenedor de tipos y clases).
+// Salidas: ninguna.
+// =============================================================================
 package micro_uvm_pkg;
     import uvm_pkg::*;
 
@@ -197,6 +229,14 @@ package micro_uvm_pkg;
         CMD_MOD_MIN_MINUS
     } micro_cmd_e;
 
+    // =========================================================================
+    // Clase: micro_seq_item
+    // Descripcion: Item de secuencia con el comando a aplicar y los tiempos de
+    //   mantener (hold_cycles) y de reposo previo (idle_cycles), con constraints
+    //   de rango y distribucion de comandos.
+    // Entradas (campos rand): cmd, hold_cycles, idle_cycles.
+    // Salidas: ninguna (objeto de datos; lo consume el driver).
+    // =========================================================================
     class micro_seq_item extends uvm_sequence_item;
         rand micro_cmd_e  cmd;
         rand int unsigned hold_cycles;
@@ -238,16 +278,39 @@ package micro_uvm_pkg;
             `uvm_field_int(idle_cycles, UVM_ALL_ON | UVM_DEC)
         `uvm_object_utils_end
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor del item; delega en uvm_sequence_item.
+        // Entradas:
+        //   name - nombre de instancia UVM.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name = "micro_seq_item");
             super.new(name);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: convert2string
+        // Descripcion: Representacion legible del item (cmd, hold, idle) para los
+        //   mensajes de log.
+        // Entradas: ninguna.
+        // Salidas:
+        //   string - texto con los campos del item (valor de retorno).
+        // ---------------------------------------------------------------------
         function string convert2string();
             return $sformatf("cmd=%s hold=%0d idle=%0d",
                              cmd.name(), hold_cycles, idle_cycles);
         endfunction
     endclass
 
+    // =========================================================================
+    // Clase: micro_sample
+    // Descripcion: Instantanea de un ciclo: estimulo aplicado, salidas del DUT y
+    //   probes internos (dut_*) capturados por el monitor. La consumen coverage
+    //   y scoreboard.
+    // Entradas: ninguna (la rellena el monitor).
+    // Salidas: ninguna (objeto de datos).
+    // =========================================================================
     class micro_sample extends uvm_sequence_item;
         time         sample_time;
         int unsigned cycle;
@@ -321,10 +384,24 @@ package micro_uvm_pkg;
             `uvm_field_int(dut_activacion_out, UVM_ALL_ON | UVM_BIN)
         `uvm_object_utils_end
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor del sample; delega en uvm_sequence_item.
+        // Entradas:
+        //   name - nombre de instancia UVM.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name = "micro_sample");
             super.new(name);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: any_button
+        // Descripcion: Indica si en este sample hay algun boton o ajuste activo.
+        // Entradas: ninguna (lee los campos del sample).
+        // Salidas:
+        //   bit - 1 si hay alguna entrada activa, 0 si no (valor de retorno).
+        // ---------------------------------------------------------------------
         function bit any_button();
             return up_start || right_60 || down_cancel || left_1 || center_10 ||
                    button_descongelar || button_palomitas || button_mantequilla ||
@@ -332,6 +409,14 @@ package micro_uvm_pkg;
                    (mod_hour && (plus || minus)) || (mod_min && (plus || minus));
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: observed_cmd
+        // Descripcion: Deduce el comando (micro_cmd_e) a partir del estimulo
+        //   observado, con la misma prioridad que la FSM. CMD_IDLE si no hay nada.
+        // Entradas: ninguna (lee los campos del sample).
+        // Salidas:
+        //   micro_cmd_e - comando observado (valor de retorno).
+        // ---------------------------------------------------------------------
         function micro_cmd_e observed_cmd();
             if (up_start) return CMD_START;
             if (down_cancel) return CMD_CANCEL;
@@ -353,23 +438,62 @@ package micro_uvm_pkg;
         endfunction
     endclass
 
+    // =========================================================================
+    // Clase: micro_sequencer
+    // Descripcion: Sequencer estandar UVM para micro_seq_item; arbitra los items
+    //   entre las secuencias y el driver.
+    // Entradas: items de secuencia (via seq_item_export).
+    // Salidas: items hacia el driver.
+    // =========================================================================
     class micro_sequencer extends uvm_sequencer #(micro_seq_item);
         `uvm_component_utils(micro_sequencer)
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor del sequencer; delega en uvm_sequencer.
+        // Entradas:
+        //   name   - nombre de instancia UVM.
+        //   parent - componente padre.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name, uvm_component parent);
             super.new(name, parent);
         endfunction
     endclass
 
+    // =========================================================================
+    // Clase: micro_driver
+    // Descripcion: Driver UVM: toma items del sequencer y los aplica al DUT a
+    //   traves de la interfaz virtual (clocking block drv_cb), respetando los
+    //   tiempos de reposo (idle) y mantenimiento (hold) de cada comando.
+    // Entradas: items de secuencia (seq_item_port); virtual micro_if (config_db).
+    // Salidas: estimulo hacia el DUT via drv_cb.
+    // =========================================================================
     class micro_driver extends uvm_driver #(micro_seq_item);
         `uvm_component_utils(micro_driver)
 
         virtual micro_if vif;
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor del driver; delega en uvm_driver.
+        // Entradas:
+        //   name   - nombre de instancia UVM.
+        //   parent - componente padre.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name, uvm_component parent);
             super.new(name, parent);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: build_phase
+        // Descripcion: Obtiene la interfaz virtual micro_if del config_db
+        //   (uvm_fatal si no esta configurada).
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: ninguna (inicializa vif).
+        // ---------------------------------------------------------------------
         function void build_phase(uvm_phase phase);
             super.build_phase(phase);
             if (!uvm_config_db#(virtual micro_if)::get(this, "", "vif", vif)) begin
@@ -377,6 +501,14 @@ package micro_uvm_pkg;
             end
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Task: run_phase
+        // Descripcion: Bucle principal del driver: limpia entradas, espera unos
+        //   ciclos y luego, indefinidamente, toma cada item y lo conduce al DUT.
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: ninguna (acciona el DUT via vif).
+        // ---------------------------------------------------------------------
         task run_phase(uvm_phase phase);
             micro_seq_item tr;
 
@@ -390,6 +522,14 @@ package micro_uvm_pkg;
             end
         endtask
 
+        // ---------------------------------------------------------------------
+        // Task: drive_item
+        // Descripcion: Aplica un item: idle_cycles de reposo, luego el comando
+        //   durante hold_cycles, y finalmente libera las entradas.
+        // Entradas:
+        //   tr - item de secuencia a conducir.
+        // Salidas: ninguna (acciona el DUT via drv_cb).
+        // ---------------------------------------------------------------------
         task automatic drive_item(micro_seq_item tr);
             `uvm_info("DRV", {"Driving ", tr.convert2string()}, UVM_MEDIUM)
 
@@ -408,6 +548,14 @@ package micro_uvm_pkg;
             vif.clear_inputs_cb();
         endtask
 
+        // ---------------------------------------------------------------------
+        // Task: drive_cmd
+        // Descripcion: Activa las senales de drv_cb correspondientes al comando
+        //   dado (uvm_error si el comando no esta soportado).
+        // Entradas:
+        //   cmd - comando a aplicar (micro_cmd_e).
+        // Salidas: ninguna (acciona el DUT via drv_cb).
+        // ---------------------------------------------------------------------
         task automatic drive_cmd(micro_cmd_e cmd);
             vif.clear_inputs_cb();
             case (cmd)
@@ -472,6 +620,14 @@ package micro_uvm_pkg;
         endtask
     endclass
 
+    // =========================================================================
+    // Clase: micro_monitor
+    // Descripcion: Monitor UVM: cada ciclo muestrea el estimulo, las salidas y los
+    //   probes internos del DUT en un micro_sample y lo publica por su analysis
+    //   port hacia coverage y scoreboard.
+    // Entradas: senales del DUT via virtual micro_if (config_db).
+    // Salidas: micro_sample por el analysis port 'ap'.
+    // =========================================================================
     class micro_monitor extends uvm_component;
         `uvm_component_utils(micro_monitor)
 
@@ -479,11 +635,27 @@ package micro_uvm_pkg;
         uvm_analysis_port #(micro_sample) ap;
         int unsigned cycles;
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor del monitor; crea el analysis port 'ap'.
+        // Entradas:
+        //   name   - nombre de instancia UVM.
+        //   parent - componente padre.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name, uvm_component parent);
             super.new(name, parent);
             ap = new("ap", this);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: build_phase
+        // Descripcion: Obtiene la interfaz virtual micro_if del config_db
+        //   (uvm_fatal si no esta configurada).
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: ninguna (inicializa vif).
+        // ---------------------------------------------------------------------
         function void build_phase(uvm_phase phase);
             super.build_phase(phase);
             if (!uvm_config_db#(virtual micro_if)::get(this, "", "vif", vif)) begin
@@ -491,6 +663,14 @@ package micro_uvm_pkg;
             end
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Task: run_phase
+        // Descripcion: Cada flanco de clk crea un micro_sample con el estimulo,
+        //   las salidas y los probes internos del DUT, y lo publica por 'ap'.
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: micro_sample por el analysis port.
+        // ---------------------------------------------------------------------
         task run_phase(uvm_phase phase);
             micro_sample s;
 
@@ -546,6 +726,14 @@ package micro_uvm_pkg;
         endtask
     endclass
 
+    // =========================================================================
+    // Clase: micro_coverage
+    // Descripcion: Subscriber de cobertura funcional: por cada micro_sample
+    //   actualiza el covergroup cg_micro (comandos, estados, transiciones,
+    //   displays, segmentos, audio, timers y crosses) y reporta el desglose.
+    // Entradas: micro_sample (via analysis_export / write()).
+    // Salidas: cobertura funcional (covergroup cg_micro) y reporte por log.
+    // =========================================================================
     class micro_coverage extends uvm_subscriber #(micro_sample);
         `uvm_component_utils(micro_coverage)
 
@@ -709,11 +897,27 @@ package micro_uvm_pkg;
             }
         endgroup
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor; instancia el covergroup cg_micro.
+        // Entradas:
+        //   name   - nombre de instancia UVM.
+        //   parent - componente padre.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name, uvm_component parent);
             super.new(name, parent);
             cg_micro = new();
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: write
+        // Descripcion: Callback del subscriber: con cada sample valido (ciclo>=10
+        //   y sin X) actualiza los coverpoints y muestrea cg_micro.
+        // Entradas:
+        //   t - micro_sample observado.
+        // Salidas: ninguna (actualiza la cobertura).
+        // ---------------------------------------------------------------------
         function void write(micro_sample t);
             if (t.cycle < 10) begin
                 return;
@@ -740,6 +944,14 @@ package micro_uvm_pkg;
             cg_micro.sample();
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: report_phase
+        // Descripcion: Imprime el desglose de cobertura funcional por coverpoint
+        //   y cross al final de la simulacion.
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: ninguna (reporta por log).
+        // ---------------------------------------------------------------------
         function void report_phase(uvm_phase phase);
             // Desglose por item: senala que coverpoint/cross esta bajo 100%
             // (get_inst_coverage requiere option.per_instance = 1).
@@ -763,21 +975,55 @@ package micro_uvm_pkg;
         endfunction
     endclass
 
+    // =========================================================================
+    // Clase: micro_scoreboard
+    // Descripcion: Subscriber de chequeo: por cada micro_sample valida la
+    //   legalidad de state/state_finish/number/displays/segments, la respuesta de
+    //   la FSM al comando, los limites de los timers y que aud_sd siga habilitado.
+    // Entradas: micro_sample (via analysis_export / write()).
+    // Salidas: errores acumulados en 'errors' y mensajes uvm_error; resumen final.
+    // =========================================================================
     class micro_scoreboard extends uvm_subscriber #(micro_sample);
         `uvm_component_utils(micro_scoreboard)
 
         int unsigned errors;
         micro_sample last;
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor del scoreboard; delega en uvm_subscriber.
+        // Entradas:
+        //   name   - nombre de instancia UVM.
+        //   parent - componente padre.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name, uvm_component parent);
             super.new(name, parent);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: is_legal_state
+        // Descripcion: Indica si un codigo de estado esta dentro del rango legal
+        //   (2..12).
+        // Entradas:
+        //   state - codigo de estado a validar.
+        // Salidas:
+        //   bit - 1 si es legal, 0 si no (valor de retorno).
+        // ---------------------------------------------------------------------
         function bit is_legal_state(logic [3:0] state);
             return (state inside {4'd2, 4'd3, 4'd4, 4'd5, 4'd6, 4'd7,
                                   4'd8, 4'd9, 4'd10, 4'd11, 4'd12});
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: is_legal_segment
+        // Descripcion: Indica si un patron de 7 segmentos es uno de los validos
+        //   (digitos 0-9, apagado o letra 'P').
+        // Entradas:
+        //   seg - patron de 7 segmentos a validar.
+        // Salidas:
+        //   bit - 1 si es legal, 0 si no (valor de retorno).
+        // ---------------------------------------------------------------------
         function bit is_legal_segment(logic [6:0] seg);
             return (seg inside {
                 7'b0000001, 7'b1001111, 7'b0010010, 7'b0000110,
@@ -786,6 +1032,16 @@ package micro_uvm_pkg;
             });
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: check_state_response
+        // Descripcion: Calcula el estado esperado segun el comando observado (con
+        //   la prioridad de la FSM) e indica si hay una respuesta verificable.
+        // Entradas:
+        //   t - micro_sample observado.
+        // Salidas:
+        //   expected - estado esperado (output).
+        //   bit      - 1 si hay respuesta verificable, 0 si no (valor de retorno).
+        // ---------------------------------------------------------------------
         function bit check_state_response(micro_sample t, output logic [3:0] expected);
             if (t.up_start) begin
                 if (last != null && !$isunknown(last.dut_state_finish)) begin
@@ -815,11 +1071,27 @@ package micro_uvm_pkg;
             return 1'b0;
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: raise_error
+        // Descripcion: Incrementa el contador de errores y emite un uvm_error.
+        // Entradas:
+        //   id  - identificador del error.
+        //   msg - mensaje descriptivo.
+        // Salidas: ninguna (actualiza 'errors').
+        // ---------------------------------------------------------------------
         function void raise_error(string id, string msg);
             errors++;
             `uvm_error(id, msg)
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: write
+        // Descripcion: Callback del subscriber: ejecuta todos los chequeos sobre
+        //   cada sample valido y guarda el ultimo sample para el calculo de start.
+        // Entradas:
+        //   t - micro_sample observado.
+        // Salidas: ninguna (acumula errores via raise_error).
+        // ---------------------------------------------------------------------
         function void write(micro_sample t);
             logic [3:0] expected_state;
 
@@ -892,6 +1164,14 @@ package micro_uvm_pkg;
             last = t;
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: report_phase
+        // Descripcion: Resume al final si el scoreboard termino sin errores o
+        //   cuantos encontro.
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: ninguna (reporta por log).
+        // ---------------------------------------------------------------------
         function void report_phase(uvm_phase phase);
             if (errors == 0) begin
                 `uvm_info("SCOREBOARD", "Scoreboard finalizo sin errores", UVM_LOW)
@@ -901,6 +1181,13 @@ package micro_uvm_pkg;
         endfunction
     endclass
 
+    // =========================================================================
+    // Clase: micro_agent
+    // Descripcion: Agente UVM activo: agrupa sequencer, driver y monitor, y
+    //   conecta el driver al sequencer.
+    // Entradas: configuracion is_active.
+    // Salidas: estimulo (driver) y observacion (monitor) del DUT.
+    // =========================================================================
     class micro_agent extends uvm_agent;
         `uvm_component_utils(micro_agent)
 
@@ -908,10 +1195,26 @@ package micro_uvm_pkg;
         micro_driver    driver;
         micro_monitor   monitor;
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor del agente; delega en uvm_agent.
+        // Entradas:
+        //   name   - nombre de instancia UVM.
+        //   parent - componente padre.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name, uvm_component parent);
             super.new(name, parent);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: build_phase
+        // Descripcion: Crea el monitor siempre y, si el agente es activo, tambien
+        //   el sequencer y el driver.
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: ninguna (instancia los subcomponentes).
+        // ---------------------------------------------------------------------
         function void build_phase(uvm_phase phase);
             super.build_phase(phase);
             if (is_active == UVM_ACTIVE) begin
@@ -921,6 +1224,14 @@ package micro_uvm_pkg;
             monitor = micro_monitor::type_id::create("monitor", this);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: connect_phase
+        // Descripcion: Si el agente es activo, conecta el puerto del driver con el
+        //   export del sequencer.
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: ninguna (realiza las conexiones).
+        // ---------------------------------------------------------------------
         function void connect_phase(uvm_phase phase);
             super.connect_phase(phase);
             if (is_active == UVM_ACTIVE) begin
@@ -929,6 +1240,13 @@ package micro_uvm_pkg;
         endfunction
     endclass
 
+    // =========================================================================
+    // Clase: micro_env
+    // Descripcion: Entorno UVM: instancia el agente, la cobertura y el scoreboard,
+    //   y conecta el analysis port del monitor a coverage y scoreboard.
+    // Entradas: ninguna.
+    // Salidas: ninguna (orquesta los subcomponentes).
+    // =========================================================================
     class micro_env extends uvm_env;
         `uvm_component_utils(micro_env)
 
@@ -936,10 +1254,25 @@ package micro_uvm_pkg;
         micro_coverage   coverage;
         micro_scoreboard scoreboard;
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor del entorno; delega en uvm_env.
+        // Entradas:
+        //   name   - nombre de instancia UVM.
+        //   parent - componente padre.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name, uvm_component parent);
             super.new(name, parent);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: build_phase
+        // Descripcion: Crea el agente, la cobertura y el scoreboard.
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: ninguna (instancia los subcomponentes).
+        // ---------------------------------------------------------------------
         function void build_phase(uvm_phase phase);
             super.build_phase(phase);
             agent      = micro_agent::type_id::create("agent", this);
@@ -947,6 +1280,14 @@ package micro_uvm_pkg;
             scoreboard = micro_scoreboard::type_id::create("scoreboard", this);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: connect_phase
+        // Descripcion: Conecta el analysis port del monitor a coverage y
+        //   scoreboard.
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: ninguna (realiza las conexiones).
+        // ---------------------------------------------------------------------
         function void connect_phase(uvm_phase phase);
             super.connect_phase(phase);
             agent.monitor.ap.connect(coverage.analysis_export);
@@ -954,13 +1295,39 @@ package micro_uvm_pkg;
         endfunction
     endclass
 
+    // =========================================================================
+    // Clase: micro_directed_sequence
+    // Descripcion: Secuencia dirigida que recorre un guion fijo de comandos
+    //   (cancel, potencias, comidas con fin de ciclo, timers y ajuste de reloj)
+    //   pensado para maximizar la cobertura.
+    // Entradas: ninguna.
+    // Salidas: items micro_seq_item hacia el sequencer.
+    // =========================================================================
     class micro_directed_sequence extends uvm_sequence #(micro_seq_item);
         `uvm_object_utils(micro_directed_sequence)
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor de la secuencia dirigida; delega en
+        //   uvm_sequence.
+        // Entradas:
+        //   name - nombre de instancia UVM.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name = "micro_directed_sequence");
             super.new(name);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Task: send_cmd
+        // Descripcion: Crea y envia un micro_seq_item con el comando y los tiempos
+        //   indicados (start_item/finish_item).
+        // Entradas:
+        //   cmd         - comando a enviar (micro_cmd_e).
+        //   hold_cycles - ciclos de mantenimiento (def. 40).
+        //   idle_cycles - ciclos de reposo previo (def. 20).
+        // Salidas: ninguna (envia el item al sequencer).
+        // ---------------------------------------------------------------------
         task automatic send_cmd(micro_cmd_e cmd,
                                 int unsigned hold_cycles = 40,
                                 int unsigned idle_cycles = 20);
@@ -974,6 +1341,13 @@ package micro_uvm_pkg;
             finish_item(tr);
         endtask
 
+        // ---------------------------------------------------------------------
+        // Task: body
+        // Descripcion: Cuerpo de la secuencia dirigida: emite el guion fijo de
+        //   comandos via send_cmd.
+        // Entradas: ninguna.
+        // Salidas: ninguna (envia items al sequencer).
+        // ---------------------------------------------------------------------
         task body();
             // Arranque: estado IDLE conocido.
             send_cmd(CMD_CANCEL, 12, 12);
@@ -1027,6 +1401,13 @@ package micro_uvm_pkg;
         endtask
     endclass
 
+    // =========================================================================
+    // Clase: micro_random_sequence
+    // Descripcion: Secuencia aleatoria que genera item_count items con comando y
+    //   tiempos aleatorizados (con sus constraints de distribucion).
+    // Entradas: item_count (rand, 40..120).
+    // Salidas: items micro_seq_item hacia el sequencer.
+    // =========================================================================
     class micro_random_sequence extends uvm_sequence #(micro_seq_item);
         `uvm_object_utils(micro_random_sequence)
 
@@ -1036,11 +1417,26 @@ package micro_uvm_pkg;
             item_count inside {[40:120]};
         }
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor de la secuencia aleatoria; fija item_count=80
+        //   por defecto.
+        // Entradas:
+        //   name - nombre de instancia UVM.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name = "micro_random_sequence");
             super.new(name);
             item_count = 80;
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Task: body
+        // Descripcion: Cuerpo de la secuencia aleatoria: genera y envia
+        //   item_count items aleatorizados.
+        // Entradas: ninguna.
+        // Salidas: ninguna (envia items al sequencer).
+        // ---------------------------------------------------------------------
         task body();
             micro_seq_item tr;
 
@@ -1055,20 +1451,50 @@ package micro_uvm_pkg;
         endtask
     endclass
 
+    // =========================================================================
+    // Clase: micro_base_test
+    // Descripcion: Test base: construye el entorno y, en run_phase, ejecuta la
+    //   secuencia dirigida y luego una aleatoria sobre el sequencer del agente.
+    // Entradas: ninguna.
+    // Salidas: ninguna (orquesta la simulacion UVM).
+    // =========================================================================
     class micro_base_test extends uvm_test;
         `uvm_component_utils(micro_base_test)
 
         micro_env env;
 
+        // ---------------------------------------------------------------------
+        // Funcion: new
+        // Descripcion: Constructor del test; delega en uvm_test.
+        // Entradas:
+        //   name   - nombre de instancia UVM.
+        //   parent - componente padre.
+        // Salidas: ninguna.
+        // ---------------------------------------------------------------------
         function new(string name, uvm_component parent);
             super.new(name, parent);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Funcion: build_phase
+        // Descripcion: Crea el entorno (micro_env).
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: ninguna (instancia el entorno).
+        // ---------------------------------------------------------------------
         function void build_phase(uvm_phase phase);
             super.build_phase(phase);
             env = micro_env::type_id::create("env", this);
         endfunction
 
+        // ---------------------------------------------------------------------
+        // Task: run_phase
+        // Descripcion: Levanta la objecion, ejecuta la secuencia dirigida y luego
+        //   una aleatoria (60 items), espera y baja la objecion.
+        // Entradas:
+        //   phase - fase UVM en curso.
+        // Salidas: ninguna (controla la ejecucion del test).
+        // ---------------------------------------------------------------------
         task run_phase(uvm_phase phase);
             micro_directed_sequence directed_seq;
             micro_random_sequence   random_seq;
@@ -1088,6 +1514,15 @@ package micro_uvm_pkg;
     endclass
 endpackage
 
+// =============================================================================
+// Modulo: tb_top
+// Descripcion: Top de simulacion UVM. Genera el reloj, instancia la interfaz
+//   micro_if y el DUT Micro, cablea los probes jerarquicos (dut_*), fuerza los
+//   relojes internos del DUT (salvo MICRO_NO_FORCE_CLOCKS), publica la vif por
+//   config_db y lanza run_test("micro_base_test") con un timeout global.
+// Entradas: ninguna (top-level de simulacion).
+// Salidas: ninguna (resultado via el report summary de UVM).
+// =============================================================================
 module tb_top;
     import uvm_pkg::*;
     import micro_uvm_pkg::*;

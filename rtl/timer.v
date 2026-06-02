@@ -1,10 +1,31 @@
 `timescale 1ns / 1ps
 
-// timer: nucleo de la cuenta regresiva. Segun state gestiona los temporizadores
-// ajustables (60/10/1 s, acumulables al repetir el boton), los tiempos de comida
-// (descongelar 20, palomitas 30, mantequilla 5, pizza 15 s) y los niveles de
-// potencia (100/350/700 W, solo muestran su valor). finish_sound avisa el fin y
-// state_finish realimenta a 'estado' (start/cancel pausan y cancelan).
+// =============================================================================
+// Modulo: timer
+// Descripcion: Nucleo de la cuenta regresiva. Segun state gestiona los timers
+//   ajustables (60/10/1 s, acumulables al repetir el boton), los tiempos de
+//   comida (descongelar 20, palomitas 30, mantequilla 5, pizza 15 s) y los
+//   niveles de potencia (100/350/700 W, solo fijan el estado). start/cancel
+//   pausan y cancelan.
+// Entradas:
+//   clk_s            - base de tiempo de 1 Hz.
+//   button_s_60/button_s_10/button_s_1 - acumulan 60/10/1 s al pulsar.
+//   descongelar/palomitas/mantequilla/pizza - cargan el preset de comida.
+//   state            - modo actual (de 'estado').
+//   activation_sound - aviso activo de sonido_final (realimentacion).
+//   start            - arranca la cuenta regresiva.
+//   cancel           - cancela la cuenta.
+// Salidas:
+//   segundo_60_out/segundo_10_out/segundo_1_out - cuentas de los timers (11b).
+//   segundo_descongelar_out/segundo_palomitas_out/segundo_mantequilla_out/
+//     segundo_pizza_out - cuentas de los presets de comida (6b).
+//   state_finish     - estado realimentado a 'estado' (fin de cuenta / IDLE).
+//   finish_sound     - pide el aviso de fin de ciclo a sonido_final.
+// Notas: se eliminaron los puertos display_100/350/700 y los registros
+//   local_100/350/700 (codigo muerto: el decoder los declaraba pero nunca los
+//   leia; la potencia se dibuja con patrones fijos). Solo se conserva la
+//   asignacion de state_finish para los estados 10/11/12.
+// =============================================================================
 module timer(
     input  wire        clk_s,
 
@@ -32,19 +53,11 @@ module timer(
     input  wire        activation_sound,
     output reg         finish_sound,
     input  wire        start,
-    input  wire        cancel,
-
-    output reg  [9:0]  display_100,
-    output reg  [9:0]  display_350,
-    output reg  [9:0]  display_700
+    input  wire        cancel
 );
     reg [10:0] segundo_60 = 60;
     reg [10:0] segundo_10 = 10;
     reg [10:0] segundo_1  = 1;
-
-    reg [9:0] local_100 = 100;
-    reg [9:0] local_350 = 350;
-    reg [9:0] local_700 = 700;
 
     reg [5:0] segundo_descongelar = 20;
     reg [5:0] segundo_palomitas   = 30;
@@ -177,19 +190,11 @@ module timer(
         end
         segundo_10_out <= segundo_10;
 
-        // Niveles de potencia: cargan el valor a mostrar y fijan el estado.
-        if (state == 10) begin
-            display_100  = local_100;
-            state_finish = 10;
-        end
-        if (state == 11) begin
-            display_350  = local_350;
-            state_finish = 11;
-        end
-        if (state == 12) begin
-            display_700  = local_700;
-            state_finish = 12;
-        end
+        // Niveles de potencia: solo fijan el estado (el valor a mostrar lo dibuja
+        // el decoder con patrones fijos).
+        if (state == 10) state_finish = 10;
+        if (state == 11) state_finish = 11;
+        if (state == 12) state_finish = 12;
 
         // Temporizador de 1 s.
         if ((button_s_1 || active_1) && state == 4) begin

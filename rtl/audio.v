@@ -1,8 +1,24 @@
 `timescale 1ns / 1ps
 
-// audio: salida PWM (out) y habilitacion del amplificador (aud_sd) de la Nexys 4.
-// Prioridad: boton (click, clk_3) > activation (alarma, clk_2) >
-// state != IDLE (tono de coccion, clk_1) > reposo.
+// =============================================================================
+// Modulo: audio
+// Descripcion: Genera la salida PWM (out) y la habilitacion del amplificador
+//   (aud_sd) de la Nexys 4. Prioridad: boton (click, clk_3) > activation (alarma,
+//   clk_2) > state != IDLE (tono de coccion, clk_1) > reposo.
+// Entradas:
+//   clk        - reloj de muestreo (clk_out).
+//   clk_1      - 400 Hz, tono de coccion.
+//   clk_2      - 10 kHz, alarma de fin.
+//   clk_3      - 4 kHz, click de boton.
+//   state      - estado actual de la FSM (5 = IDLE).
+//   activation - alarma de fin de ciclo activa.
+//   buttons    - bus de 9 botones crudos; != 0 dispara el click.
+// Salidas:
+//   out    - senal PWM hacia el conector de audio.
+//   aud_sd - habilitacion del amplificador (1 = habilitado).
+// Notas: bttn_active (1 bit) reemplaza al antiguo bttn_state de 9 bits (solo se
+//   usaba como "!= 0"); bttn_counter cuenta hasta 4000 en 12 bits (antes 13).
+// =============================================================================
 module audio(
     input  wire       clk,
     input  wire       clk_1,   // 400 Hz, tono de coccion
@@ -14,12 +30,12 @@ module audio(
     input  wire       activation,
     input  wire [8:0] buttons
 );
-    reg [8:0]  bttn_state   = 9'b000000000;
-    reg [12:0] bttn_counter = 0;
+    reg        bttn_active  = 1'b0;
+    reg [11:0] bttn_counter = 0;
     wire counter_done = (bttn_counter >= 4_000);
 
     always @(posedge clk) begin
-        if (!bttn_state && (state != 5)) begin
+        if (!bttn_active && (state != 5)) begin
             bttn_counter <= 0;
         end
 
@@ -31,7 +47,7 @@ module audio(
                 out          <= 0;
                 bttn_counter <= 0;
             end
-            bttn_state <= buttons;
+            bttn_active <= 1'b1;
         end else if (activation) begin
             out    <= clk_2;
             aud_sd <= 1;

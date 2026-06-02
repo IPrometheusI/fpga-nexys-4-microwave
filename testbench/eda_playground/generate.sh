@@ -28,7 +28,6 @@ LEAF=(clock_divider clock_segundos tiempo audio sonido_final timer estado decode
   echo '//  design.sv  -- ARTEFACTO GENERADO por generate.sh; no editar a mano.'
   echo '//  RTL del simulador de microondas (top-level: Micro) aplanado en un unico'
   echo '//  archivo para el panel "Design" de EDA Playground. Fuente: ../../rtl/*.v'
-  echo '//  No definir COCOTB_FAST_CLOCKS: el testbench fuerza los relojes internos.'
   echo '// ============================================================================='
   echo
   for m in "${LEAF[@]}"; do

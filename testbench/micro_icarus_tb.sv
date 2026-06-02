@@ -1,5 +1,14 @@
 `timescale 1ns/1ps
 
+// =============================================================================
+// Modulo: micro_icarus_tb
+// Descripcion: Banco de pruebas procedimental (Icarus) del top-level Micro.
+//   Instancia el DUT, fuerza relojes internos acelerados (force dut.clk_*) para
+//   no esperar los divisores reales, ejecuta una regresion dirigida de comandos
+//   y acumula cobertura de estados/displays. Imprime ICARUS_RESULT/ICARUS_PASS.
+// Entradas: ninguna (top-level de simulacion).
+// Salidas: ninguna (reporta por $display; termina con $finish/$fatal).
+// =============================================================================
 module micro_icarus_tb;
     localparam int ST_SEC60       = 2;
     localparam int ST_SEC10       = 3;
@@ -124,6 +133,13 @@ module micro_icarus_tb;
         if (leds !== 16'h0000 && !$isunknown(leds)) led_seen = 1;
     end
 
+    // -------------------------------------------------------------------------
+    // Task: clear_inputs
+    // Descripcion: Pone a 0 todas las senales de estimulo del DUT (botones y
+    //   ajustes), dejando el panel en reposo.
+    // Entradas: ninguna.
+    // Salidas: ninguna (escribe los reg de estimulo del TB).
+    // -------------------------------------------------------------------------
     task automatic clear_inputs;
         begin
             up_start = 1'b0;
@@ -145,6 +161,14 @@ module micro_icarus_tb;
         end
     endtask
 
+    // -------------------------------------------------------------------------
+    // Task: wait_cycles
+    // Descripcion: Espera n flancos de subida de clk (con un pequeno desfase #1
+    //   tras cada uno) para sincronizar el estimulo.
+    // Entradas:
+    //   n - numero de ciclos de reloj a esperar.
+    // Salidas: ninguna.
+    // -------------------------------------------------------------------------
     task automatic wait_cycles(input integer n);
         integer i;
         begin
@@ -155,6 +179,15 @@ module micro_icarus_tb;
         end
     endtask
 
+    // -------------------------------------------------------------------------
+    // Task: check
+    // Descripcion: Registra un chequeo: incrementa 'checks' y, si la condicion es
+    //   falsa, incrementa 'errors' e imprime el mensaje de error.
+    // Entradas:
+    //   condition - resultado del chequeo (1 = ok).
+    //   msg       - texto a mostrar si falla.
+    // Salidas: ninguna (actualiza los contadores checks/errors).
+    // -------------------------------------------------------------------------
     task automatic check(input bit condition, input string msg);
         begin
             checks = checks + 1;
@@ -165,6 +198,15 @@ module micro_icarus_tb;
         end
     endtask
 
+    // -------------------------------------------------------------------------
+    // Task: press_cmd
+    // Descripcion: Simula la pulsacion de un comando (1-16) durante hold_cycles
+    //   ciclos y luego libera las entradas. Marca cmd_seen[cmd] para cobertura.
+    // Entradas:
+    //   cmd         - codigo de comando (1=start, 2=cancel, 3=60s, ..., 16=min-).
+    //   hold_cycles - ciclos que se mantiene pulsado.
+    // Salidas: ninguna (acciona las entradas del DUT).
+    // -------------------------------------------------------------------------
     task automatic press_cmd(input integer cmd, input integer hold_cycles);
         begin
             clear_inputs();
@@ -196,6 +238,14 @@ module micro_icarus_tb;
         end
     endtask
 
+    // -------------------------------------------------------------------------
+    // Task: expect_state
+    // Descripcion: Tras un par de ciclos, comprueba que dut.state es el esperado.
+    // Entradas:
+    //   expected - codigo de estado esperado.
+    //   label    - etiqueta del chequeo para el mensaje de error.
+    // Salidas: ninguna (llama a check()).
+    // -------------------------------------------------------------------------
     task automatic expect_state(input integer expected, input string label);
         begin
             wait_cycles(2);
@@ -205,6 +255,15 @@ module micro_icarus_tb;
         end
     endtask
 
+    // -------------------------------------------------------------------------
+    // Funcion: legal_segment
+    // Descripcion: Indica si un patron de 7 segmentos es uno de los validos que
+    //   produce el decoder (digitos 0-9, apagado o letra 'P').
+    // Entradas:
+    //   seg - patron de 7 segmentos a validar.
+    // Salidas:
+    //   legal_segment - 1 si el patron es legal, 0 si no (valor de retorno).
+    // -------------------------------------------------------------------------
     function automatic bit legal_segment(input [6:0] seg);
         begin
             case (seg)
@@ -225,6 +284,15 @@ module micro_icarus_tb;
         end
     endfunction
 
+    // -------------------------------------------------------------------------
+    // Funcion: active_low_onehot
+    // Descripcion: Indica si 'value' selecciona exactamente un display en formato
+    //   one-hot activo-bajo (un solo bit en 0).
+    // Entradas:
+    //   value - vector de seleccion de displays (8 bits).
+    // Salidas:
+    //   active_low_onehot - 1 si es one-hot activo-bajo, 0 si no.
+    // -------------------------------------------------------------------------
     function automatic bit active_low_onehot(input [7:0] value);
         begin
             case (value)
@@ -241,6 +309,13 @@ module micro_icarus_tb;
         end
     endfunction
 
+    // -------------------------------------------------------------------------
+    // Task: check_display_scan
+    // Descripcion: Tras 80 ciclos, comprueba que se observaron los 8 displays en
+    //   el barrido y que displays/segments tienen patrones validos.
+    // Entradas: ninguna.
+    // Salidas: ninguna (llama a check()).
+    // -------------------------------------------------------------------------
     task automatic check_display_scan;
         integer i;
         begin
@@ -256,6 +331,13 @@ module micro_icarus_tb;
         end
     endtask
 
+    // -------------------------------------------------------------------------
+    // Task: check_all_states_covered
+    // Descripcion: Comprueba que durante la regresion se visitaron todos los
+    //   estados (IDLE, timers, comidas y potencias).
+    // Entradas: ninguna.
+    // Salidas: ninguna (llama a check()).
+    // -------------------------------------------------------------------------
     task automatic check_all_states_covered;
         begin
             check(state_seen[ST_IDLE] == 1, "No se cubrio estado IDLE");
@@ -272,6 +354,15 @@ module micro_icarus_tb;
         end
     endtask
 
+    // -------------------------------------------------------------------------
+    // Task: run_directed_regression
+    // Descripcion: Secuencia dirigida de comandos que recorre cancel, potencias,
+    //   timers (60/10/1 s), presets de comida y ajustes de reloj, verificando el
+    //   estado y los rangos de las cuentas, mas el barrido de displays y la
+    //   cobertura de estados.
+    // Entradas: ninguna.
+    // Salidas: ninguna (acumula resultados en checks/errors).
+    // -------------------------------------------------------------------------
     task automatic run_directed_regression;
         begin
             press_cmd(2, 4);

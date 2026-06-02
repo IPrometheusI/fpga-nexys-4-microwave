@@ -1,9 +1,26 @@
 `timescale 1ns / 1ps
 
-// decoder: multiplexa los 8 displays de 7 segmentos. En cada flanco de clk_out,
-// 'number' (0-7) selecciona el digito activo (displays, activo-bajo) y 'state'
-// decide que mostrar en 'segments': reloj (5), timers (2/3/4), comidas (6/7/8/9)
-// o nivel de potencia (10/11/12, letra 'P' + valor).
+// =============================================================================
+// Modulo: decoder
+// Descripcion: Multiplexa los 8 displays de 7 segmentos. En cada flanco de
+//   clk_out, 'number' (0-7) selecciona el digito activo (displays, activo-bajo)
+//   y 'state' decide que mostrar en 'segments': reloj (5), timers (2/3/4),
+//   comidas (6/7/8/9) o nivel de potencia (10/11/12, letra 'P' + valor).
+// Entradas:
+//   number  - indice del display activo en el barrido (0-7).
+//   clk_out - reloj de multiplexado.
+//   state   - modo actual; decide la fuente de datos a mostrar.
+//   segundo_out/minuto_out/hora_out - reloj de pared.
+//   segundo_60_out/segundo_10_out/segundo_1_out - cuentas de los timers.
+//   segundo_descongelar_out/segundo_palomitas_out/segundo_mantequilla_out/
+//     segundo_pizza_out - cuentas de los presets de comida.
+// Salidas:
+//   displays - seleccion one-hot activo-bajo del digito activo (8 bits).
+//   segments - patron de 7 segmentos del digito activo.
+// Notas: en vez de la ROM segment_table[0:962] (~9.6 kbit) se usa la funcion
+//   seg7() + extraccion de digito con % 10 (equivalente y correcto fuera de
+//   rango). Se eliminaron los puertos display_100/350/700 (nunca leidos).
+// =============================================================================
 module decoder(
     input  wire [3:0]  number,
     input  wire        clk_out,
@@ -24,33 +41,39 @@ module decoder(
     input  wire [5:0]  segundo_mantequilla_out,
     input  wire [5:0]  segundo_pizza_out,
 
-    input  wire [3:0]  state,
-
-    input  wire [9:0]  display_100,
-    input  wire [9:0]  display_350,
-    input  wire [9:0]  display_700
+    input  wire [3:0]  state
 );
-    integer i;
-    reg [9:0] segment_table [0:962];
+    // Patrones de 7 segmentos (orden a b c d e f g).
+    localparam [6:0] OFF     = 7'b1111111;  // todos los segmentos apagados
+    localparam [6:0] LETRA_P = 7'b0011000;  // letra 'P'
 
-    // Patrones de 7 segmentos (orden a b c d e f g): indices 0-9 = digitos
-    // (replicados en bloques de 10), 961 = apagado, 962 = letra 'P'.
-    initial begin
-        for (i = 0; i < 960; i = i + 10) begin
-            segment_table[i + 0] = 7'b0000001; // 0
-            segment_table[i + 1] = 7'b1001111; // 1
-            segment_table[i + 2] = 7'b0010010; // 2
-            segment_table[i + 3] = 7'b0000110; // 3
-            segment_table[i + 4] = 7'b1001100; // 4
-            segment_table[i + 5] = 7'b0100100; // 5
-            segment_table[i + 6] = 7'b0100000; // 6
-            segment_table[i + 7] = 7'b0001111; // 7
-            segment_table[i + 8] = 7'b0000000; // 8
-            segment_table[i + 9] = 7'b0000100; // 9
+    // -------------------------------------------------------------------------
+    // Funcion: seg7
+    // Descripcion: Traduce un digito decimal (0-9) a su patron de 7 segmentos
+    //   (orden a b c d e f g, activo-bajo). Para valores >9 devuelve OFF.
+    // Entradas:
+    //   d - digito a codificar (4 bits, 0-9).
+    // Salidas:
+    //   seg7 - patron de 7 segmentos del digito (valor de retorno).
+    // -------------------------------------------------------------------------
+    function [6:0] seg7;
+        input [3:0] d;
+        begin
+            case (d)
+                4'd0: seg7 = 7'b0000001;
+                4'd1: seg7 = 7'b1001111;
+                4'd2: seg7 = 7'b0010010;
+                4'd3: seg7 = 7'b0000110;
+                4'd4: seg7 = 7'b1001100;
+                4'd5: seg7 = 7'b0100100;
+                4'd6: seg7 = 7'b0100000;
+                4'd7: seg7 = 7'b0001111;
+                4'd8: seg7 = 7'b0000000;
+                4'd9: seg7 = 7'b0000100;
+                default: seg7 = OFF;
+            endcase
         end
-        segment_table[961] = 7'b1111111;  // apagado
-        segment_table[962] = 7'b0011000;  // letra P
-    end
+    endfunction
 
     always @(posedge clk_out) begin
         // Digito activo (one-hot activo-bajo) segun number.
@@ -67,274 +90,108 @@ module decoder(
         endcase
 
         // Potencia 100 W: "P 1 0 0".
-        if (number == 0 && state == 10) begin
-            segments <= segment_table[961];
-        end
-        if (number == 1 && state == 10) begin
-            segments <= segment_table[961];
-        end
-        if (number == 2 && state == 10) begin
-            segments <= segment_table[961];
-        end
-        if (number == 7 && state == 10) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 10) begin
-            segments <= segment_table[962];
-        end
-        if (number == 4 && state == 10) begin
-            segments <= segment_table[1];
-        end
-        if (number == 6 && state == 10) begin
-            segments <= segment_table[0];
-        end
-        if (number == 3 && state == 10) begin
-            segments <= segment_table[0];
-        end
+        if (number == 0 && state == 10) segments <= OFF;
+        if (number == 1 && state == 10) segments <= OFF;
+        if (number == 2 && state == 10) segments <= OFF;
+        if (number == 7 && state == 10) segments <= OFF;
+        if (number == 5 && state == 10) segments <= LETRA_P;
+        if (number == 4 && state == 10) segments <= seg7(4'd1);
+        if (number == 6 && state == 10) segments <= seg7(4'd0);
+        if (number == 3 && state == 10) segments <= seg7(4'd0);
 
         // Potencia 350 W: "P 3 5 0".
-        if (number == 0 && state == 11) begin
-            segments <= segment_table[961];
-        end
-        if (number == 1 && state == 11) begin
-            segments <= segment_table[961];
-        end
-        if (number == 2 && state == 11) begin
-            segments <= segment_table[961];
-        end
-        if (number == 7 && state == 11) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 11) begin
-            segments <= segment_table[962];
-        end
-        if (number == 4 && state == 11) begin
-            segments <= segment_table[3];
-        end
-        if (number == 6 && state == 11) begin
-            segments <= segment_table[5];
-        end
-        if (number == 3 && state == 11) begin
-            segments <= segment_table[0];
-        end
+        if (number == 0 && state == 11) segments <= OFF;
+        if (number == 1 && state == 11) segments <= OFF;
+        if (number == 2 && state == 11) segments <= OFF;
+        if (number == 7 && state == 11) segments <= OFF;
+        if (number == 5 && state == 11) segments <= LETRA_P;
+        if (number == 4 && state == 11) segments <= seg7(4'd3);
+        if (number == 6 && state == 11) segments <= seg7(4'd5);
+        if (number == 3 && state == 11) segments <= seg7(4'd0);
 
         // Potencia 700 W: "P 7 0 0".
-        if (number == 0 && state == 12) begin
-            segments <= segment_table[961];
-        end
-        if (number == 1 && state == 12) begin
-            segments <= segment_table[961];
-        end
-        if (number == 2 && state == 12) begin
-            segments <= segment_table[961];
-        end
-        if (number == 7 && state == 12) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 12) begin
-            segments <= segment_table[962];
-        end
-        if (number == 4 && state == 12) begin
-            segments <= segment_table[7];
-        end
-        if (number == 6 && state == 12) begin
-            segments <= segment_table[0];
-        end
-        if (number == 3 && state == 12) begin
-            segments <= segment_table[0];
-        end
+        if (number == 0 && state == 12) segments <= OFF;
+        if (number == 1 && state == 12) segments <= OFF;
+        if (number == 2 && state == 12) segments <= OFF;
+        if (number == 7 && state == 12) segments <= OFF;
+        if (number == 5 && state == 12) segments <= LETRA_P;
+        if (number == 4 && state == 12) segments <= seg7(4'd7);
+        if (number == 6 && state == 12) segments <= seg7(4'd0);
+        if (number == 3 && state == 12) segments <= seg7(4'd0);
 
         // IDLE: reloj de pared HH:MM:SS.
-        if (number == 0 && state == 5) begin
-            segments <= segment_table[segundo_out];
-        end
-        if (number == 1 && state == 5) begin
-            segments <= segment_table[segundo_out/10];
-        end
-        if (number == 2 && state == 5) begin
-            segments <= segment_table[minuto_out];
-        end
-        if (number == 3 && state == 5) begin
-            segments <= segment_table[minuto_out/10];
-        end
-        if (number == 4 && state == 5) begin
-            segments <= segment_table[hora_out];
-        end
-        if (number == 5 && state == 5) begin
-            segments <= segment_table[hora_out/10];
-        end
-        if (number == 6 && state == 5) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 5) segments <= seg7(segundo_out % 10);
+        if (number == 1 && state == 5) segments <= seg7((segundo_out / 10) % 10);
+        if (number == 2 && state == 5) segments <= seg7(minuto_out % 10);
+        if (number == 3 && state == 5) segments <= seg7((minuto_out / 10) % 10);
+        if (number == 4 && state == 5) segments <= seg7(hora_out % 10);
+        if (number == 5 && state == 5) segments <= seg7((hora_out / 10) % 10);
+        if (number == 6 && state == 5) segments <= OFF;
 
         // Timer 60 s.
-        if (number == 0 && state == 2) begin
-            segments <= segment_table[segundo_60_out % 10];
-        end
-        if (number == 1 && state == 2) begin
-            segments <= segment_table[(segundo_60_out/10) % 10];
-        end
-        if (number == 7 && state == 2) begin
-            segments <= segment_table[(segundo_60_out/100) % 10];
-        end
-        if (number == 2 && state == 2) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 2) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 2) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 2) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 2) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 2) segments <= seg7(segundo_60_out % 10);
+        if (number == 1 && state == 2) segments <= seg7((segundo_60_out / 10) % 10);
+        if (number == 7 && state == 2) segments <= seg7((segundo_60_out / 100) % 10);
+        if (number == 2 && state == 2) segments <= OFF;
+        if (number == 3 && state == 2) segments <= OFF;
+        if (number == 4 && state == 2) segments <= OFF;
+        if (number == 5 && state == 2) segments <= OFF;
+        if (number == 6 && state == 2) segments <= OFF;
 
         // Timer 10 s.
-        if (number == 0 && state == 3) begin
-            segments <= segment_table[segundo_10_out % 10];
-        end
-        if (number == 1 && state == 3) begin
-            segments <= segment_table[(segundo_10_out/10) % 10];
-        end
-        if (number == 7 && state == 3) begin
-            segments <= segment_table[segundo_10_out/100];
-        end
-        if (number == 2 && state == 3) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 3) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 3) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 3) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 3) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 3) segments <= seg7(segundo_10_out % 10);
+        if (number == 1 && state == 3) segments <= seg7((segundo_10_out / 10) % 10);
+        if (number == 7 && state == 3) segments <= seg7((segundo_10_out / 100) % 10);
+        if (number == 2 && state == 3) segments <= OFF;
+        if (number == 3 && state == 3) segments <= OFF;
+        if (number == 4 && state == 3) segments <= OFF;
+        if (number == 5 && state == 3) segments <= OFF;
+        if (number == 6 && state == 3) segments <= OFF;
 
         // Timer 1 s.
-        if (number == 0 && state == 4) begin
-            segments <= segment_table[segundo_1_out];
-        end
-        if (number == 1 && state == 4) begin
-            segments <= segment_table[segundo_1_out/10];
-        end
-        if (number == 7 && state == 4) begin
-            segments <= segment_table[segundo_1_out/100];
-        end
-        if (number == 2 && state == 4) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 4) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 4) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 4) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 4) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 4) segments <= seg7(segundo_1_out % 10);
+        if (number == 1 && state == 4) segments <= seg7((segundo_1_out / 10) % 10);
+        if (number == 7 && state == 4) segments <= seg7((segundo_1_out / 100) % 10);
+        if (number == 2 && state == 4) segments <= OFF;
+        if (number == 3 && state == 4) segments <= OFF;
+        if (number == 4 && state == 4) segments <= OFF;
+        if (number == 5 && state == 4) segments <= OFF;
+        if (number == 6 && state == 4) segments <= OFF;
 
         // Descongelar.
-        if (number == 0 && state == 6) begin
-            segments <= segment_table[segundo_descongelar_out];
-        end
-        if (number == 1 && state == 6) begin
-            segments <= segment_table[segundo_descongelar_out / 10];
-        end
-        if (number == 2 && state == 6) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 6) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 6) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 6) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 6) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 6) segments <= seg7(segundo_descongelar_out % 10);
+        if (number == 1 && state == 6) segments <= seg7((segundo_descongelar_out / 10) % 10);
+        if (number == 2 && state == 6) segments <= OFF;
+        if (number == 3 && state == 6) segments <= OFF;
+        if (number == 4 && state == 6) segments <= OFF;
+        if (number == 5 && state == 6) segments <= OFF;
+        if (number == 6 && state == 6) segments <= OFF;
 
         // Palomitas.
-        if (number == 0 && state == 7) begin
-            segments <= segment_table[segundo_palomitas_out];
-        end
-        if (number == 1 && state == 7) begin
-            segments <= segment_table[segundo_palomitas_out / 10];
-        end
-        if (number == 2 && state == 7) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 7) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 7) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 7) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 7) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 7) segments <= seg7(segundo_palomitas_out % 10);
+        if (number == 1 && state == 7) segments <= seg7((segundo_palomitas_out / 10) % 10);
+        if (number == 2 && state == 7) segments <= OFF;
+        if (number == 3 && state == 7) segments <= OFF;
+        if (number == 4 && state == 7) segments <= OFF;
+        if (number == 5 && state == 7) segments <= OFF;
+        if (number == 6 && state == 7) segments <= OFF;
 
         // Mantequilla (solo 1 digito, max 5 s).
-        if (number == 0 && state == 8) begin
-            segments <= segment_table[segundo_mantequilla_out];
-        end
-        if (number == 1 && state == 8) begin
-            segments <= segment_table[961];
-        end
-        if (number == 2 && state == 8) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 8) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 8) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 8) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 8) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 8) segments <= seg7(segundo_mantequilla_out % 10);
+        if (number == 1 && state == 8) segments <= OFF;
+        if (number == 2 && state == 8) segments <= OFF;
+        if (number == 3 && state == 8) segments <= OFF;
+        if (number == 4 && state == 8) segments <= OFF;
+        if (number == 5 && state == 8) segments <= OFF;
+        if (number == 6 && state == 8) segments <= OFF;
 
         // Pizza.
-        if (number == 0 && state == 9) begin
-            segments <= segment_table[segundo_pizza_out];
-        end
-        if (number == 1 && state == 9) begin
-            segments <= segment_table[segundo_pizza_out / 10];
-        end
-        if (number == 2 && state == 9) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 9) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 9) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 9) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 9) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 9) segments <= seg7(segundo_pizza_out % 10);
+        if (number == 1 && state == 9) segments <= seg7((segundo_pizza_out / 10) % 10);
+        if (number == 2 && state == 9) segments <= OFF;
+        if (number == 3 && state == 9) segments <= OFF;
+        if (number == 4 && state == 9) segments <= OFF;
+        if (number == 5 && state == 9) segments <= OFF;
+        if (number == 6 && state == 9) segments <= OFF;
     end
 endmodule

@@ -1,7 +1,20 @@
 `timescale 1ns / 1ps
 
-// tiempo: reloj de pared HH:MM:SS (formato 24 h). En modo normal avanza con
-// clk_s; con modify_hour/modify_min activo, plus/minus ajustan hora o minuto.
+// =============================================================================
+// Modulo: tiempo
+// Descripcion: Reloj de pared HH:MM:SS (formato 24 h). En modo normal avanza con
+//   clk_s; con modify_hour/modify_min activo, plus/minus ajustan hora o minuto.
+// Entradas:
+//   clk_s       - base de tiempo de 1 Hz.
+//   modify_hour - habilita el ajuste manual de la hora.
+//   modify_min  - habilita el ajuste manual del minuto.
+//   plus        - incrementa el campo en ajuste.
+//   minus       - decrementa el campo en ajuste.
+// Salidas:
+//   segundo_out - segundos (0-59).
+//   minuto_out  - minutos (0-59).
+//   hora_out    - horas (0-23).
+// =============================================================================
 module tiempo(
     input  wire       clk_s,
     output reg  [5:0] segundo_out,

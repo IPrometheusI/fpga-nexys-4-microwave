@@ -3,11 +3,19 @@
 // Simulador de horno de microondas. Top-level: Micro.
 // Plataforma: Digilent Nexys 4 (Xilinx Artix-7, xc7a100tcsg324-1).
 //
+// RTL con el menor hardware inferido posible (ver OPTIMIZACIONES.md). Resumen de
+// las decisiones de dimensionamiento mas relevantes:
+//   - decoder: en vez de una ROM segment_table[0:962] (~9.6 kbit), funcion
+//              combinacional seg7() + extraccion de digito con % 10.
+//   - timer:   sin display_100/350/700 ni local_100/350/700 (eran codigo muerto).
+//   - audio:   bttn_state 9 bits -> bttn_active 1 bit; bttn_counter 13 -> 12 bits.
+//   - relojes: contadores ajustados a su ancho minimo y comparaciones == .
+//
 // Archivo MASTER: incluye cada modulo hoja (uno por archivo en rtl/) y define el
-// top-level Micro. Para compilar/sintetizar anadir SOLO este archivo (rtl/Micro.v)
-// con rtl/ en la ruta de busqueda de includes (iverilog -I rtl ; verilator
-// +incdir+rtl ; Vivado: anadir rtl/ como "include directory"). No anadir tambien
-// los demas .v de rtl/, o se definirian los modulos dos veces.
+// top-level Micro. Para compilar/sintetizar anadir SOLO este archivo con rtl/ en
+// la ruta de busqueda de includes (iverilog -I rtl ; verilator +incdir+rtl ;
+// Vivado: anadir rtl/ como "include directory"). No anadir tambien los demas .v,
+// o se definirian los modulos dos veces.
 // Texto ASCII; comentarios en espanol sin acentos.
 `include "clock_divider.v"
 `include "clock_segundos.v"
@@ -21,10 +29,31 @@
 
 `timescale 1ns / 1ps   // cada include redefine el timescale; se restablece aqui
 
-// Micro (TOP-LEVEL): instancia y conecta todos los submodulos. Concatena los
-// botones crudos en el bus 'buttons' (9 bits) que consume audio y genera 'number'
-// (ciclo 0..7) para refrescar los displays. Las instancias llevan nombre explicito
-// (u_*) para compilar tanto en Vivado como en iverilog.
+// =============================================================================
+// Modulo: Micro (TOP-LEVEL)
+// Descripcion: Instancia y conecta todos los submodulos. Concatena los botones
+//   crudos en el bus 'buttons' (9 bits) que consume audio y genera 'number'
+//   (ciclo 0..7) para refrescar los displays. Las instancias llevan nombre
+//   explicito (u_*) para compilar tanto en Vivado como en iverilog.
+// Entradas:
+//   clk          - reloj de 100 MHz de la placa.
+//   up_start     - boton iniciar.
+//   right_60     - boton +60 s.
+//   down_cancel  - boton cancelar.
+//   left_1       - boton +1 s.
+//   center_10    - boton +10 s.
+//   button_descongelar/button_palomitas/button_mantequilla/button_pizza -
+//     presets de comida.
+//   mod_hour/mod_min - habilitan el ajuste del reloj de pared.
+//   plus/minus   - ajustan el campo del reloj en edicion.
+//   boton_100/boton_350/boton_700 - niveles de potencia.
+// Salidas:
+//   displays - seleccion de digito de los 8 displays (activo-bajo).
+//   segments - patron de 7 segmentos del digito activo.
+//   aud_sd   - habilitacion del amplificador de audio.
+//   leds     - 16 LEDs (aviso de fin de ciclo).
+//   aux      - salida PWM de audio.
+// =============================================================================
 module Micro(
     input  wire       clk,
 
@@ -75,9 +104,6 @@ module Micro(
 
     wire finish_sound;
     wire activacion_out;
-    wire [9:0] display_100;
-    wire [9:0] display_350;
-    wire [9:0] display_700;
     wire [3:0] state;
     wire [3:0] state_finish;   // salida de timer que realimenta a 'estado'
     reg  [3:0] number = 0;
@@ -87,55 +113,6 @@ module Micro(
     assign buttons = {up_start, right_60, down_cancel, left_1, center_10,
                       button_descongelar, button_palomitas, button_mantequilla, button_pizza};
 
-`ifdef COCOTB_FAST_CLOCKS
-    // Relojes acelerados solo para regresiones cocotb/Icarus/Verilator
-    // (no se compilan en el flujo de sintesis).
-    reg fast_clk_s    = 0;
-    reg fast_clk_out  = 0;
-    reg fast_clk_400  = 0;
-    reg fast_clk_1000 = 0;
-    reg fast_clk_10k  = 0;
-    reg [4:0] fast_count_s    = 0;
-    reg [1:0] fast_count_out  = 0;
-    reg [2:0] fast_count_400  = 0;
-    reg [2:0] fast_count_1000 = 0;
-    reg [1:0] fast_count_10k  = 0;
-
-    assign clk_s    = fast_clk_s;
-    assign clk_out  = fast_clk_out;
-    assign clk_400  = fast_clk_400;
-    assign clk_1000 = fast_clk_1000;
-    assign clk_10k  = fast_clk_10k;
-
-    always @(posedge clk) begin
-        fast_count_s    <= fast_count_s + 1;
-        fast_count_out  <= fast_count_out + 1;
-        fast_count_400  <= fast_count_400 + 1;
-        fast_count_1000 <= fast_count_1000 + 1;
-        fast_count_10k  <= fast_count_10k + 1;
-
-        if (fast_count_s == 9) begin
-            fast_count_s <= 0;
-            fast_clk_s   <= ~fast_clk_s;
-        end
-        if (fast_count_out == 1) begin
-            fast_count_out <= 0;
-            fast_clk_out   <= ~fast_clk_out;
-        end
-        if (fast_count_400 == 4) begin
-            fast_count_400 <= 0;
-            fast_clk_400   <= ~fast_clk_400;
-        end
-        if (fast_count_1000 == 3) begin
-            fast_count_1000 <= 0;
-            fast_clk_1000   <= ~fast_clk_1000;
-        end
-        if (fast_count_10k == 2) begin
-            fast_count_10k <= 0;
-            fast_clk_10k   <= ~fast_clk_10k;
-        end
-    end
-`else
     clock_segundos u_clock_segundos (
         .clk_in(clk),
         .clk_s(clk_s)
@@ -148,7 +125,6 @@ module Micro(
         .clk_1kHz(clk_1000),
         .clk_10k(clk_10k)
     );
-`endif
 
     tiempo u_tiempo (
         .clk_s(clk_s),
@@ -202,11 +178,7 @@ module Micro(
         .activation_sound(activacion_out),
         .finish_sound(finish_sound),
         .start(up_start),
-        .cancel(down_cancel),
-
-        .display_100(display_100),
-        .display_350(display_350),
-        .display_700(display_700)
+        .cancel(down_cancel)
     );
 
     sonido_final u_sonido_final (
@@ -246,11 +218,7 @@ module Micro(
         .segundo_mantequilla_out(segundo_mantequilla_out),
         .segundo_pizza_out(segundo_pizza_out),
 
-        .state(state_finish),
-
-        .display_100(display_100),
-        .display_350(display_350),
-        .display_700(display_700)
+        .state(state_finish)
     );
 
     // Ciclo 0..7 que refresca cada display por turnos.

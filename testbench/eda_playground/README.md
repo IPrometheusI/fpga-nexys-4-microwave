@@ -62,12 +62,10 @@ iverilog -g2012 -Wall -s micro_icarus_tb -o /tmp/x.vvp \
 
 ## Notas y limitaciones
 
-- **No verificado en Riviera-PRO desde este repo.** Aquí solo se valida que el
-  `design.sv` aplanado compila y pasa el smoke test de Icarus (RTL equivalente).
-  El flujo UVM (Riviera + `uvm_pkg`) debe ejecutarse en la web. Si algo falla,
-  guarda el log del panel de EDA Playground para depurar.
+- **Verificado en EDA Playground (Aldec Riviera-PRO + UVM 1.2): `UVM_ERROR : 0`.**
+  Localmente, además, el `design.sv` aplanado compila y pasa el smoke test de
+  Icarus (RTL equivalente). Si algo falla en la web, guarda el log del panel de
+  EDA Playground para depurar.
 - El TB **fuerza los relojes internos** del DUT (`force dut.clk_s = …`) para
   acelerar la simulación. Para usar los divisores reales del RTL, compila con
   `+define+MICRO_NO_FORCE_CLOCKS` (la simulación será mucho más larga).
-- No definas `COCOTB_FAST_CLOCKS` en EDA Playground: ese define es solo para las
-  regresiones cocotb/Icarus/Verilator y entra en conflicto con el `force` del TB.

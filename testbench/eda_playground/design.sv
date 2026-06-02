@@ -4,12 +4,25 @@
 //  design.sv  -- ARTEFACTO GENERADO por generate.sh; no editar a mano.
 //  RTL del simulador de microondas (top-level: Micro) aplanado en un unico
 //  archivo para el panel "Design" de EDA Playground. Fuente: ../../rtl/*.v
-//  No definir COCOTB_FAST_CLOCKS: el testbench fuerza los relojes internos.
 // =============================================================================
 
 
-// clock_divider: divide el reloj de placa (100 MHz) en clk_out (~1 kHz, mux de
-// displays), clk_400Hz/clk_1kHz (tonos de audio) y clk_10k (alarma de fin).
+// =============================================================================
+// Modulo: clock_divider
+// Descripcion: Divide el reloj de placa (100 MHz) en varios relojes derivados
+//   para el multiplexado de displays y la generacion de tonos de audio.
+// Entradas:
+//   clk_in - reloj de 100 MHz de la placa Nexys 4.
+// Salidas:
+//   clk_out   - ~1 kHz, refresco/mux de los displays de 7 segmentos.
+//   clk_400Hz - tono de coccion (audio).
+//   clk_1kHz  - tono de audio.
+//   clk_10k   - alarma de fin de ciclo.
+// Notas: cada contador se ajusta a su ancho minimo y compara con == en vez de >=
+//   (avanza de uno en uno y se reinicia al tope, nunca lo sobrepasa; == es
+//   equivalente y mas barato). Topes: counter 49999/16b, counter2 250000/18b,
+//   counter3 20000/15b, counter4 15000/14b.
+// =============================================================================
 module clock_divider(
     input  wire clk_in,
     output reg  clk_out,
@@ -19,10 +32,10 @@ module clock_divider(
 );
     parameter DIVISOR = 50000;
 
-    reg [16:0] counter  = 0;
-    reg [18:0] counter2 = 0;
-    reg [16:0] counter3 = 0;
-    reg [14:0] counter4 = 0;
+    reg [15:0] counter  = 0;
+    reg [17:0] counter2 = 0;
+    reg [14:0] counter3 = 0;
+    reg [13:0] counter4 = 0;
 
     always @(posedge clk_in) begin
         counter  <= counter  + 1;
@@ -30,19 +43,19 @@ module clock_divider(
         counter3 <= counter3 + 1;
         counter4 <= counter4 + 1;
 
-        if (counter >= (DIVISOR-1)) begin
+        if (counter == (DIVISOR-1)) begin
             counter <= 0;
             clk_out <= ~clk_out;
         end
-        if (counter2 >= 250000) begin
+        if (counter2 == 250000) begin
             counter2  <= 0;
             clk_400Hz <= ~clk_400Hz;
         end
-        if (counter3 >= 20000) begin
+        if (counter3 == 20000) begin
             counter3 <= 0;
             clk_1kHz <= ~clk_1kHz;
         end
-        if (counter4 >= 15000) begin
+        if (counter4 == 15000) begin
             counter4 <= 0;
             clk_10k  <= ~clk_10k;
         end
@@ -50,19 +63,29 @@ module clock_divider(
 endmodule
 
 
-// clock_segundos: deriva un reloj de 1 Hz (clk_s) del reloj de 100 MHz.
-// clk_s es la base de tiempo de "un segundo" para tiempo y timer.
+// =============================================================================
+// Modulo: clock_segundos
+// Descripcion: Deriva un reloj de 1 Hz (clk_s) del reloj de 100 MHz; es la base
+//   de tiempo de "un segundo" que consumen los modulos tiempo y timer.
+// Entradas:
+//   clk_in - reloj de 100 MHz de la placa Nexys 4.
+// Salidas:
+//   clk_s  - reloj de 1 Hz (base de un segundo).
+// Notas: el contador llega a DIVISOR-1 (49_999_999) en 26 bits (antes 29) y usa
+//   == en vez de >= (avanza de uno en uno y se reinicia al tope: equivalente y
+//   mas barato).
+// =============================================================================
 module clock_segundos(
     input  wire clk_in,
     output reg  clk_s
 );
     parameter DIVISOR = 50000000;
 
-    reg [28:0] counter = 0;
+    reg [25:0] counter = 0;
 
     always @(posedge clk_in) begin
         counter <= counter + 1;
-        if (counter >= (DIVISOR-1)) begin
+        if (counter == (DIVISOR-1)) begin
             counter <= 0;
             clk_s   <= ~clk_s;
         end
@@ -70,8 +93,21 @@ module clock_segundos(
 endmodule
 
 
-// tiempo: reloj de pared HH:MM:SS (formato 24 h). En modo normal avanza con
-// clk_s; con modify_hour/modify_min activo, plus/minus ajustan hora o minuto.
+// =============================================================================
+// Modulo: tiempo
+// Descripcion: Reloj de pared HH:MM:SS (formato 24 h). En modo normal avanza con
+//   clk_s; con modify_hour/modify_min activo, plus/minus ajustan hora o minuto.
+// Entradas:
+//   clk_s       - base de tiempo de 1 Hz.
+//   modify_hour - habilita el ajuste manual de la hora.
+//   modify_min  - habilita el ajuste manual del minuto.
+//   plus        - incrementa el campo en ajuste.
+//   minus       - decrementa el campo en ajuste.
+// Salidas:
+//   segundo_out - segundos (0-59).
+//   minuto_out  - minutos (0-59).
+//   hora_out    - horas (0-23).
+// =============================================================================
 module tiempo(
     input  wire       clk_s,
     output reg  [5:0] segundo_out,
@@ -121,9 +157,25 @@ module tiempo(
 endmodule
 
 
-// audio: salida PWM (out) y habilitacion del amplificador (aud_sd) de la Nexys 4.
-// Prioridad: boton (click, clk_3) > activation (alarma, clk_2) >
-// state != IDLE (tono de coccion, clk_1) > reposo.
+// =============================================================================
+// Modulo: audio
+// Descripcion: Genera la salida PWM (out) y la habilitacion del amplificador
+//   (aud_sd) de la Nexys 4. Prioridad: boton (click, clk_3) > activation (alarma,
+//   clk_2) > state != IDLE (tono de coccion, clk_1) > reposo.
+// Entradas:
+//   clk        - reloj de muestreo (clk_out).
+//   clk_1      - 400 Hz, tono de coccion.
+//   clk_2      - 10 kHz, alarma de fin.
+//   clk_3      - 4 kHz, click de boton.
+//   state      - estado actual de la FSM (5 = IDLE).
+//   activation - alarma de fin de ciclo activa.
+//   buttons    - bus de 9 botones crudos; != 0 dispara el click.
+// Salidas:
+//   out    - senal PWM hacia el conector de audio.
+//   aud_sd - habilitacion del amplificador (1 = habilitado).
+// Notas: bttn_active (1 bit) reemplaza al antiguo bttn_state de 9 bits (solo se
+//   usaba como "!= 0"); bttn_counter cuenta hasta 4000 en 12 bits (antes 13).
+// =============================================================================
 module audio(
     input  wire       clk,
     input  wire       clk_1,   // 400 Hz, tono de coccion
@@ -135,12 +187,12 @@ module audio(
     input  wire       activation,
     input  wire [8:0] buttons
 );
-    reg [8:0]  bttn_state   = 9'b000000000;
-    reg [12:0] bttn_counter = 0;
+    reg        bttn_active  = 1'b0;
+    reg [11:0] bttn_counter = 0;
     wire counter_done = (bttn_counter >= 4_000);
 
     always @(posedge clk) begin
-        if (!bttn_state && (state != 5)) begin
+        if (!bttn_active && (state != 5)) begin
             bttn_counter <= 0;
         end
 
@@ -152,7 +204,7 @@ module audio(
                 out          <= 0;
                 bttn_counter <= 0;
             end
-            bttn_state <= buttons;
+            bttn_active <= 1'b1;
         end else if (activation) begin
             out    <= clk_2;
             aud_sd <= 1;
@@ -166,8 +218,17 @@ module audio(
 endmodule
 
 
-// sonido_final: aviso visual de fin de ciclo. Mientras activacion este activo,
-// parpadea los LEDs hasta 6 veces y mantiene activacion_out en alto.
+// =============================================================================
+// Modulo: sonido_final
+// Descripcion: Aviso visual de fin de ciclo. Mientras 'activacion' este activo,
+//   parpadea los LEDs hasta 6 veces y mantiene activacion_out en alto.
+// Entradas:
+//   clk_s      - base de tiempo de 1 Hz.
+//   activacion - solicita el aviso de fin (viene de timer.finish_sound).
+// Salidas:
+//   leds           - 16 LEDs que parpadean durante el aviso.
+//   activacion_out - alto mientras dura el aviso (lo consumen timer y audio).
+// =============================================================================
 module sonido_final(
     input  wire        clk_s,
     input  wire        activacion,
@@ -195,11 +256,32 @@ module sonido_final(
 endmodule
 
 
-// timer: nucleo de la cuenta regresiva. Segun state gestiona los temporizadores
-// ajustables (60/10/1 s, acumulables al repetir el boton), los tiempos de comida
-// (descongelar 20, palomitas 30, mantequilla 5, pizza 15 s) y los niveles de
-// potencia (100/350/700 W, solo muestran su valor). finish_sound avisa el fin y
-// state_finish realimenta a 'estado' (start/cancel pausan y cancelan).
+// =============================================================================
+// Modulo: timer
+// Descripcion: Nucleo de la cuenta regresiva. Segun state gestiona los timers
+//   ajustables (60/10/1 s, acumulables al repetir el boton), los tiempos de
+//   comida (descongelar 20, palomitas 30, mantequilla 5, pizza 15 s) y los
+//   niveles de potencia (100/350/700 W, solo fijan el estado). start/cancel
+//   pausan y cancelan.
+// Entradas:
+//   clk_s            - base de tiempo de 1 Hz.
+//   button_s_60/button_s_10/button_s_1 - acumulan 60/10/1 s al pulsar.
+//   descongelar/palomitas/mantequilla/pizza - cargan el preset de comida.
+//   state            - modo actual (de 'estado').
+//   activation_sound - aviso activo de sonido_final (realimentacion).
+//   start            - arranca la cuenta regresiva.
+//   cancel           - cancela la cuenta.
+// Salidas:
+//   segundo_60_out/segundo_10_out/segundo_1_out - cuentas de los timers (11b).
+//   segundo_descongelar_out/segundo_palomitas_out/segundo_mantequilla_out/
+//     segundo_pizza_out - cuentas de los presets de comida (6b).
+//   state_finish     - estado realimentado a 'estado' (fin de cuenta / IDLE).
+//   finish_sound     - pide el aviso de fin de ciclo a sonido_final.
+// Notas: se eliminaron los puertos display_100/350/700 y los registros
+//   local_100/350/700 (codigo muerto: el decoder los declaraba pero nunca los
+//   leia; la potencia se dibuja con patrones fijos). Solo se conserva la
+//   asignacion de state_finish para los estados 10/11/12.
+// =============================================================================
 module timer(
     input  wire        clk_s,
 
@@ -227,19 +309,11 @@ module timer(
     input  wire        activation_sound,
     output reg         finish_sound,
     input  wire        start,
-    input  wire        cancel,
-
-    output reg  [9:0]  display_100,
-    output reg  [9:0]  display_350,
-    output reg  [9:0]  display_700
+    input  wire        cancel
 );
     reg [10:0] segundo_60 = 60;
     reg [10:0] segundo_10 = 10;
     reg [10:0] segundo_1  = 1;
-
-    reg [9:0] local_100 = 100;
-    reg [9:0] local_350 = 350;
-    reg [9:0] local_700 = 700;
 
     reg [5:0] segundo_descongelar = 20;
     reg [5:0] segundo_palomitas   = 30;
@@ -372,19 +446,11 @@ module timer(
         end
         segundo_10_out <= segundo_10;
 
-        // Niveles de potencia: cargan el valor a mostrar y fijan el estado.
-        if (state == 10) begin
-            display_100  = local_100;
-            state_finish = 10;
-        end
-        if (state == 11) begin
-            display_350  = local_350;
-            state_finish = 11;
-        end
-        if (state == 12) begin
-            display_700  = local_700;
-            state_finish = 12;
-        end
+        // Niveles de potencia: solo fijan el estado (el valor a mostrar lo dibuja
+        // el decoder con patrones fijos).
+        if (state == 10) state_finish = 10;
+        if (state == 11) state_finish = 11;
+        if (state == 12) state_finish = 12;
 
         // Temporizador de 1 s.
         if ((button_s_1 || active_1) && state == 4) begin
@@ -485,11 +551,24 @@ module timer(
 endmodule
 
 
-// estado: FSM principal. Prioridad por flanco de clk: start (toma state_finish
-// de timer) > cancel (IDLE) > timers > comida > potencia. Sin entradas y con
-// state_finish == 5 vuelve a IDLE.
-// Codigos: 2=sec_60 3=sec_10 4=sec_1 5=IDLE 6=descongelar 7=palomitas
-//          8=mantequilla 9=pizza 10=100W 11=350W 12=700W.
+// =============================================================================
+// Modulo: estado
+// Descripcion: FSM principal. Por flanco de clk, prioridad: start (toma
+//   state_finish de timer) > cancel (IDLE) > timers > comida > potencia. Sin
+//   entradas y con state_finish == 5 vuelve a IDLE.
+//   Codigos de state: 2=sec_60 3=sec_10 4=sec_1 5=IDLE 6=descongelar 7=palomitas
+//   8=mantequilla 9=pizza 10=100W 11=350W 12=700W.
+// Entradas:
+//   clk          - reloj de la FSM.
+//   start        - inicia el ciclo (carga state_finish).
+//   cancel       - cancela y vuelve a IDLE.
+//   sec_60/sec_10/sec_1 - seleccionan los timers ajustables.
+//   descongelar/palomitas/mantequilla/pizza - presets de comida.
+//   boton_100/boton_350/boton_700 - niveles de potencia.
+//   state_finish - estado realimentado por timer (fin de cuenta / IDLE).
+// Salidas:
+//   state - codigo del modo actual (ver lista de codigos).
+// =============================================================================
 module estado(
     input  wire       clk,
     input  wire       start,
@@ -542,10 +621,27 @@ module estado(
 endmodule
 
 
-// decoder: multiplexa los 8 displays de 7 segmentos. En cada flanco de clk_out,
-// 'number' (0-7) selecciona el digito activo (displays, activo-bajo) y 'state'
-// decide que mostrar en 'segments': reloj (5), timers (2/3/4), comidas (6/7/8/9)
-// o nivel de potencia (10/11/12, letra 'P' + valor).
+// =============================================================================
+// Modulo: decoder
+// Descripcion: Multiplexa los 8 displays de 7 segmentos. En cada flanco de
+//   clk_out, 'number' (0-7) selecciona el digito activo (displays, activo-bajo)
+//   y 'state' decide que mostrar en 'segments': reloj (5), timers (2/3/4),
+//   comidas (6/7/8/9) o nivel de potencia (10/11/12, letra 'P' + valor).
+// Entradas:
+//   number  - indice del display activo en el barrido (0-7).
+//   clk_out - reloj de multiplexado.
+//   state   - modo actual; decide la fuente de datos a mostrar.
+//   segundo_out/minuto_out/hora_out - reloj de pared.
+//   segundo_60_out/segundo_10_out/segundo_1_out - cuentas de los timers.
+//   segundo_descongelar_out/segundo_palomitas_out/segundo_mantequilla_out/
+//     segundo_pizza_out - cuentas de los presets de comida.
+// Salidas:
+//   displays - seleccion one-hot activo-bajo del digito activo (8 bits).
+//   segments - patron de 7 segmentos del digito activo.
+// Notas: en vez de la ROM segment_table[0:962] (~9.6 kbit) se usa la funcion
+//   seg7() + extraccion de digito con % 10 (equivalente y correcto fuera de
+//   rango). Se eliminaron los puertos display_100/350/700 (nunca leidos).
+// =============================================================================
 module decoder(
     input  wire [3:0]  number,
     input  wire        clk_out,
@@ -566,33 +662,39 @@ module decoder(
     input  wire [5:0]  segundo_mantequilla_out,
     input  wire [5:0]  segundo_pizza_out,
 
-    input  wire [3:0]  state,
-
-    input  wire [9:0]  display_100,
-    input  wire [9:0]  display_350,
-    input  wire [9:0]  display_700
+    input  wire [3:0]  state
 );
-    integer i;
-    reg [9:0] segment_table [0:962];
+    // Patrones de 7 segmentos (orden a b c d e f g).
+    localparam [6:0] OFF     = 7'b1111111;  // todos los segmentos apagados
+    localparam [6:0] LETRA_P = 7'b0011000;  // letra 'P'
 
-    // Patrones de 7 segmentos (orden a b c d e f g): indices 0-9 = digitos
-    // (replicados en bloques de 10), 961 = apagado, 962 = letra 'P'.
-    initial begin
-        for (i = 0; i < 960; i = i + 10) begin
-            segment_table[i + 0] = 7'b0000001; // 0
-            segment_table[i + 1] = 7'b1001111; // 1
-            segment_table[i + 2] = 7'b0010010; // 2
-            segment_table[i + 3] = 7'b0000110; // 3
-            segment_table[i + 4] = 7'b1001100; // 4
-            segment_table[i + 5] = 7'b0100100; // 5
-            segment_table[i + 6] = 7'b0100000; // 6
-            segment_table[i + 7] = 7'b0001111; // 7
-            segment_table[i + 8] = 7'b0000000; // 8
-            segment_table[i + 9] = 7'b0000100; // 9
+    // -------------------------------------------------------------------------
+    // Funcion: seg7
+    // Descripcion: Traduce un digito decimal (0-9) a su patron de 7 segmentos
+    //   (orden a b c d e f g, activo-bajo). Para valores >9 devuelve OFF.
+    // Entradas:
+    //   d - digito a codificar (4 bits, 0-9).
+    // Salidas:
+    //   seg7 - patron de 7 segmentos del digito (valor de retorno).
+    // -------------------------------------------------------------------------
+    function [6:0] seg7;
+        input [3:0] d;
+        begin
+            case (d)
+                4'd0: seg7 = 7'b0000001;
+                4'd1: seg7 = 7'b1001111;
+                4'd2: seg7 = 7'b0010010;
+                4'd3: seg7 = 7'b0000110;
+                4'd4: seg7 = 7'b1001100;
+                4'd5: seg7 = 7'b0100100;
+                4'd6: seg7 = 7'b0100000;
+                4'd7: seg7 = 7'b0001111;
+                4'd8: seg7 = 7'b0000000;
+                4'd9: seg7 = 7'b0000100;
+                default: seg7 = OFF;
+            endcase
         end
-        segment_table[961] = 7'b1111111;  // apagado
-        segment_table[962] = 7'b0011000;  // letra P
-    end
+    endfunction
 
     always @(posedge clk_out) begin
         // Digito activo (one-hot activo-bajo) segun number.
@@ -609,275 +711,109 @@ module decoder(
         endcase
 
         // Potencia 100 W: "P 1 0 0".
-        if (number == 0 && state == 10) begin
-            segments <= segment_table[961];
-        end
-        if (number == 1 && state == 10) begin
-            segments <= segment_table[961];
-        end
-        if (number == 2 && state == 10) begin
-            segments <= segment_table[961];
-        end
-        if (number == 7 && state == 10) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 10) begin
-            segments <= segment_table[962];
-        end
-        if (number == 4 && state == 10) begin
-            segments <= segment_table[1];
-        end
-        if (number == 6 && state == 10) begin
-            segments <= segment_table[0];
-        end
-        if (number == 3 && state == 10) begin
-            segments <= segment_table[0];
-        end
+        if (number == 0 && state == 10) segments <= OFF;
+        if (number == 1 && state == 10) segments <= OFF;
+        if (number == 2 && state == 10) segments <= OFF;
+        if (number == 7 && state == 10) segments <= OFF;
+        if (number == 5 && state == 10) segments <= LETRA_P;
+        if (number == 4 && state == 10) segments <= seg7(4'd1);
+        if (number == 6 && state == 10) segments <= seg7(4'd0);
+        if (number == 3 && state == 10) segments <= seg7(4'd0);
 
         // Potencia 350 W: "P 3 5 0".
-        if (number == 0 && state == 11) begin
-            segments <= segment_table[961];
-        end
-        if (number == 1 && state == 11) begin
-            segments <= segment_table[961];
-        end
-        if (number == 2 && state == 11) begin
-            segments <= segment_table[961];
-        end
-        if (number == 7 && state == 11) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 11) begin
-            segments <= segment_table[962];
-        end
-        if (number == 4 && state == 11) begin
-            segments <= segment_table[3];
-        end
-        if (number == 6 && state == 11) begin
-            segments <= segment_table[5];
-        end
-        if (number == 3 && state == 11) begin
-            segments <= segment_table[0];
-        end
+        if (number == 0 && state == 11) segments <= OFF;
+        if (number == 1 && state == 11) segments <= OFF;
+        if (number == 2 && state == 11) segments <= OFF;
+        if (number == 7 && state == 11) segments <= OFF;
+        if (number == 5 && state == 11) segments <= LETRA_P;
+        if (number == 4 && state == 11) segments <= seg7(4'd3);
+        if (number == 6 && state == 11) segments <= seg7(4'd5);
+        if (number == 3 && state == 11) segments <= seg7(4'd0);
 
         // Potencia 700 W: "P 7 0 0".
-        if (number == 0 && state == 12) begin
-            segments <= segment_table[961];
-        end
-        if (number == 1 && state == 12) begin
-            segments <= segment_table[961];
-        end
-        if (number == 2 && state == 12) begin
-            segments <= segment_table[961];
-        end
-        if (number == 7 && state == 12) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 12) begin
-            segments <= segment_table[962];
-        end
-        if (number == 4 && state == 12) begin
-            segments <= segment_table[7];
-        end
-        if (number == 6 && state == 12) begin
-            segments <= segment_table[0];
-        end
-        if (number == 3 && state == 12) begin
-            segments <= segment_table[0];
-        end
+        if (number == 0 && state == 12) segments <= OFF;
+        if (number == 1 && state == 12) segments <= OFF;
+        if (number == 2 && state == 12) segments <= OFF;
+        if (number == 7 && state == 12) segments <= OFF;
+        if (number == 5 && state == 12) segments <= LETRA_P;
+        if (number == 4 && state == 12) segments <= seg7(4'd7);
+        if (number == 6 && state == 12) segments <= seg7(4'd0);
+        if (number == 3 && state == 12) segments <= seg7(4'd0);
 
         // IDLE: reloj de pared HH:MM:SS.
-        if (number == 0 && state == 5) begin
-            segments <= segment_table[segundo_out];
-        end
-        if (number == 1 && state == 5) begin
-            segments <= segment_table[segundo_out/10];
-        end
-        if (number == 2 && state == 5) begin
-            segments <= segment_table[minuto_out];
-        end
-        if (number == 3 && state == 5) begin
-            segments <= segment_table[minuto_out/10];
-        end
-        if (number == 4 && state == 5) begin
-            segments <= segment_table[hora_out];
-        end
-        if (number == 5 && state == 5) begin
-            segments <= segment_table[hora_out/10];
-        end
-        if (number == 6 && state == 5) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 5) segments <= seg7(segundo_out % 10);
+        if (number == 1 && state == 5) segments <= seg7((segundo_out / 10) % 10);
+        if (number == 2 && state == 5) segments <= seg7(minuto_out % 10);
+        if (number == 3 && state == 5) segments <= seg7((minuto_out / 10) % 10);
+        if (number == 4 && state == 5) segments <= seg7(hora_out % 10);
+        if (number == 5 && state == 5) segments <= seg7((hora_out / 10) % 10);
+        if (number == 6 && state == 5) segments <= OFF;
 
         // Timer 60 s.
-        if (number == 0 && state == 2) begin
-            segments <= segment_table[segundo_60_out % 10];
-        end
-        if (number == 1 && state == 2) begin
-            segments <= segment_table[(segundo_60_out/10) % 10];
-        end
-        if (number == 7 && state == 2) begin
-            segments <= segment_table[(segundo_60_out/100) % 10];
-        end
-        if (number == 2 && state == 2) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 2) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 2) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 2) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 2) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 2) segments <= seg7(segundo_60_out % 10);
+        if (number == 1 && state == 2) segments <= seg7((segundo_60_out / 10) % 10);
+        if (number == 7 && state == 2) segments <= seg7((segundo_60_out / 100) % 10);
+        if (number == 2 && state == 2) segments <= OFF;
+        if (number == 3 && state == 2) segments <= OFF;
+        if (number == 4 && state == 2) segments <= OFF;
+        if (number == 5 && state == 2) segments <= OFF;
+        if (number == 6 && state == 2) segments <= OFF;
 
         // Timer 10 s.
-        if (number == 0 && state == 3) begin
-            segments <= segment_table[segundo_10_out % 10];
-        end
-        if (number == 1 && state == 3) begin
-            segments <= segment_table[(segundo_10_out/10) % 10];
-        end
-        if (number == 7 && state == 3) begin
-            segments <= segment_table[segundo_10_out/100];
-        end
-        if (number == 2 && state == 3) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 3) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 3) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 3) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 3) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 3) segments <= seg7(segundo_10_out % 10);
+        if (number == 1 && state == 3) segments <= seg7((segundo_10_out / 10) % 10);
+        if (number == 7 && state == 3) segments <= seg7((segundo_10_out / 100) % 10);
+        if (number == 2 && state == 3) segments <= OFF;
+        if (number == 3 && state == 3) segments <= OFF;
+        if (number == 4 && state == 3) segments <= OFF;
+        if (number == 5 && state == 3) segments <= OFF;
+        if (number == 6 && state == 3) segments <= OFF;
 
         // Timer 1 s.
-        if (number == 0 && state == 4) begin
-            segments <= segment_table[segundo_1_out];
-        end
-        if (number == 1 && state == 4) begin
-            segments <= segment_table[segundo_1_out/10];
-        end
-        if (number == 7 && state == 4) begin
-            segments <= segment_table[segundo_1_out/100];
-        end
-        if (number == 2 && state == 4) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 4) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 4) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 4) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 4) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 4) segments <= seg7(segundo_1_out % 10);
+        if (number == 1 && state == 4) segments <= seg7((segundo_1_out / 10) % 10);
+        if (number == 7 && state == 4) segments <= seg7((segundo_1_out / 100) % 10);
+        if (number == 2 && state == 4) segments <= OFF;
+        if (number == 3 && state == 4) segments <= OFF;
+        if (number == 4 && state == 4) segments <= OFF;
+        if (number == 5 && state == 4) segments <= OFF;
+        if (number == 6 && state == 4) segments <= OFF;
 
         // Descongelar.
-        if (number == 0 && state == 6) begin
-            segments <= segment_table[segundo_descongelar_out];
-        end
-        if (number == 1 && state == 6) begin
-            segments <= segment_table[segundo_descongelar_out / 10];
-        end
-        if (number == 2 && state == 6) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 6) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 6) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 6) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 6) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 6) segments <= seg7(segundo_descongelar_out % 10);
+        if (number == 1 && state == 6) segments <= seg7((segundo_descongelar_out / 10) % 10);
+        if (number == 2 && state == 6) segments <= OFF;
+        if (number == 3 && state == 6) segments <= OFF;
+        if (number == 4 && state == 6) segments <= OFF;
+        if (number == 5 && state == 6) segments <= OFF;
+        if (number == 6 && state == 6) segments <= OFF;
 
         // Palomitas.
-        if (number == 0 && state == 7) begin
-            segments <= segment_table[segundo_palomitas_out];
-        end
-        if (number == 1 && state == 7) begin
-            segments <= segment_table[segundo_palomitas_out / 10];
-        end
-        if (number == 2 && state == 7) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 7) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 7) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 7) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 7) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 7) segments <= seg7(segundo_palomitas_out % 10);
+        if (number == 1 && state == 7) segments <= seg7((segundo_palomitas_out / 10) % 10);
+        if (number == 2 && state == 7) segments <= OFF;
+        if (number == 3 && state == 7) segments <= OFF;
+        if (number == 4 && state == 7) segments <= OFF;
+        if (number == 5 && state == 7) segments <= OFF;
+        if (number == 6 && state == 7) segments <= OFF;
 
         // Mantequilla (solo 1 digito, max 5 s).
-        if (number == 0 && state == 8) begin
-            segments <= segment_table[segundo_mantequilla_out];
-        end
-        if (number == 1 && state == 8) begin
-            segments <= segment_table[961];
-        end
-        if (number == 2 && state == 8) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 8) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 8) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 8) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 8) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 8) segments <= seg7(segundo_mantequilla_out % 10);
+        if (number == 1 && state == 8) segments <= OFF;
+        if (number == 2 && state == 8) segments <= OFF;
+        if (number == 3 && state == 8) segments <= OFF;
+        if (number == 4 && state == 8) segments <= OFF;
+        if (number == 5 && state == 8) segments <= OFF;
+        if (number == 6 && state == 8) segments <= OFF;
 
         // Pizza.
-        if (number == 0 && state == 9) begin
-            segments <= segment_table[segundo_pizza_out];
-        end
-        if (number == 1 && state == 9) begin
-            segments <= segment_table[segundo_pizza_out / 10];
-        end
-        if (number == 2 && state == 9) begin
-            segments <= segment_table[961];
-        end
-        if (number == 3 && state == 9) begin
-            segments <= segment_table[961];
-        end
-        if (number == 4 && state == 9) begin
-            segments <= segment_table[961];
-        end
-        if (number == 5 && state == 9) begin
-            segments <= segment_table[961];
-        end
-        if (number == 6 && state == 9) begin
-            segments <= segment_table[961];
-        end
+        if (number == 0 && state == 9) segments <= seg7(segundo_pizza_out % 10);
+        if (number == 1 && state == 9) segments <= seg7((segundo_pizza_out / 10) % 10);
+        if (number == 2 && state == 9) segments <= OFF;
+        if (number == 3 && state == 9) segments <= OFF;
+        if (number == 4 && state == 9) segments <= OFF;
+        if (number == 5 && state == 9) segments <= OFF;
+        if (number == 6 && state == 9) segments <= OFF;
     end
 endmodule
 
@@ -932,9 +868,6 @@ module Micro(
 
     wire finish_sound;
     wire activacion_out;
-    wire [9:0] display_100;
-    wire [9:0] display_350;
-    wire [9:0] display_700;
     wire [3:0] state;
     wire [3:0] state_finish;   // salida de timer que realimenta a 'estado'
     reg  [3:0] number = 0;
@@ -944,55 +877,6 @@ module Micro(
     assign buttons = {up_start, right_60, down_cancel, left_1, center_10,
                       button_descongelar, button_palomitas, button_mantequilla, button_pizza};
 
-`ifdef COCOTB_FAST_CLOCKS
-    // Relojes acelerados solo para regresiones cocotb/Icarus/Verilator
-    // (no se compilan en el flujo de sintesis).
-    reg fast_clk_s    = 0;
-    reg fast_clk_out  = 0;
-    reg fast_clk_400  = 0;
-    reg fast_clk_1000 = 0;
-    reg fast_clk_10k  = 0;
-    reg [4:0] fast_count_s    = 0;
-    reg [1:0] fast_count_out  = 0;
-    reg [2:0] fast_count_400  = 0;
-    reg [2:0] fast_count_1000 = 0;
-    reg [1:0] fast_count_10k  = 0;
-
-    assign clk_s    = fast_clk_s;
-    assign clk_out  = fast_clk_out;
-    assign clk_400  = fast_clk_400;
-    assign clk_1000 = fast_clk_1000;
-    assign clk_10k  = fast_clk_10k;
-
-    always @(posedge clk) begin
-        fast_count_s    <= fast_count_s + 1;
-        fast_count_out  <= fast_count_out + 1;
-        fast_count_400  <= fast_count_400 + 1;
-        fast_count_1000 <= fast_count_1000 + 1;
-        fast_count_10k  <= fast_count_10k + 1;
-
-        if (fast_count_s == 9) begin
-            fast_count_s <= 0;
-            fast_clk_s   <= ~fast_clk_s;
-        end
-        if (fast_count_out == 1) begin
-            fast_count_out <= 0;
-            fast_clk_out   <= ~fast_clk_out;
-        end
-        if (fast_count_400 == 4) begin
-            fast_count_400 <= 0;
-            fast_clk_400   <= ~fast_clk_400;
-        end
-        if (fast_count_1000 == 3) begin
-            fast_count_1000 <= 0;
-            fast_clk_1000   <= ~fast_clk_1000;
-        end
-        if (fast_count_10k == 2) begin
-            fast_count_10k <= 0;
-            fast_clk_10k   <= ~fast_clk_10k;
-        end
-    end
-`else
     clock_segundos u_clock_segundos (
         .clk_in(clk),
         .clk_s(clk_s)
@@ -1005,7 +889,6 @@ module Micro(
         .clk_1kHz(clk_1000),
         .clk_10k(clk_10k)
     );
-`endif
 
     tiempo u_tiempo (
         .clk_s(clk_s),
@@ -1059,11 +942,7 @@ module Micro(
         .activation_sound(activacion_out),
         .finish_sound(finish_sound),
         .start(up_start),
-        .cancel(down_cancel),
-
-        .display_100(display_100),
-        .display_350(display_350),
-        .display_700(display_700)
+        .cancel(down_cancel)
     );
 
     sonido_final u_sonido_final (
@@ -1103,11 +982,7 @@ module Micro(
         .segundo_mantequilla_out(segundo_mantequilla_out),
         .segundo_pizza_out(segundo_pizza_out),
 
-        .state(state_finish),
-
-        .display_100(display_100),
-        .display_350(display_350),
-        .display_700(display_700)
+        .state(state_finish)
     );
 
     // Ciclo 0..7 que refresca cada display por turnos.
