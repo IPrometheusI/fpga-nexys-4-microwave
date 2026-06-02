@@ -6,3 +6,8 @@ sim_build/
 results*.xml
 __pycache__/
 .pytest_cache/
+
+# Archivos locales fuera de control de version
+AGENTS.md
+CLAUDE.md
+Proyectos_Final.pdf
