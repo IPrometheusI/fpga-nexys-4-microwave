@@ -7,6 +7,9 @@ results*.xml
 __pycache__/
 .pytest_cache/
 
+# Artefactos generados por el flujo OpenLane (regenerables, ~290 MB)
+vlsi/openlane/runs/
+
 # Archivos locales fuera de control de version
 AGENTS.md
 CLAUDE.md

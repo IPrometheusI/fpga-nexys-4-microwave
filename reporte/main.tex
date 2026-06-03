@@ -1,0 +1,463 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+% The preceding line is only needed to identify funding in the first footnote. If that is unneeded, please comment it out.
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{siunitx} % Para unidades SI
+\usepackage{balance}
+\usepackage{float}
+
+\setlength{\textfloatsep}{6pt plus 1pt minus 2pt}
+\setlength{\floatsep}{5pt plus 1pt minus 2pt}
+\setlength{\intextsep}{5pt plus 1pt minus 2pt}
+\setlength{\dbltextfloatsep}{6pt plus 1pt minus 2pt}
+\raggedbottom
+
+
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+
+    
+\usepackage[spanish]{babel}
+\begin{document}
+
+\title{Proyecto 4: Desarrollo de un Microondas con Máquina de Estados en FPGA\\ \large Taller de Diseño Digital  }
+
+\author{\IEEEauthorblockN{1\textsuperscript{st} Maickol A. Fernández Obando}
+\IEEEauthorblockA{\textit{Tecnológico de Costa Rica} \\
+\textit{Escuela de Ingeniería Electrónica}\\
+\textit{2019007336}\\ % Numero de carné
+Campus San Carlos \\
+unknownhuman@estudiantec.cr} 
+\and
+
+\IEEEauthorblockN{\hspace{3cm}2\textsuperscript{nd} Yerbis Vargas Morales}
+
+\IEEEauthorblockA{\textit{\hspace{3cm} Tecnológico de Costa Rica} \\
+\hspace{3cm}
+\textit{Escuela de Ingeniería Electrónica}\\
+\hspace{3cm}
+\textit{2019066184}\\ % Numero de carné
+\hspace{3cm}
+Campus San Carlos \\
+\hspace{3cm}
+yerbis67@estudiantec.cr}
+
+}
+
+
+\maketitle
+
+\begin{abstract}
+Este trabajo presenta el diseño e implementación de un simulador de horno de microondas descrito en Verilog y orientado a la tarjeta Digilent Nexys~4 (Xilinx Artix-7). El sistema combina procesos de calentamiento predefinidos y parámetros configurables por el usuario ---hora del reloj de pared y tiempo de cocción--- gobernados por una máquina de estados finita. La descripción de transferencia entre registros (RTL) se organiza de forma modular, con un único nivel superior y un reset asíncrono global que garantiza un estado inicial determinista, condición necesaria tanto para la síntesis en FPGA como para el flujo ASIC. La verificación combina una regresión dirigida en Icarus Verilog (58 chequeos sin errores) con un entorno UVM que aporta scoreboard, aserciones y cobertura funcional. Adicionalmente, el mismo RTL se lleva hasta nivel de silicio mediante un flujo abierto RTL-a-GDSII basado en OpenLane y el PDK SkyWater Sky130, con el que se obtiene cierre físico y temporal sin violaciones de DRC, LVS, antena, setup ni hold.
+\end{abstract}
+
+\begin{IEEEkeywords}
+FPGA, Verilog, máquina de estados finita, Nexys~4, Artix-7, verificación UVM, OpenLane, Sky130, RTL-a-GDSII.
+\end{IEEEkeywords}
+
+\section{Introducción}
+
+Este proyecto desarrolla la simulación de un entorno que funciona como interfaz de comunicación entre el usuario y un horno de microondas. Entre las funciones implementadas se incluyen procesos de calentamiento predefinidos y procesos configurables por el usuario, tales como el tiempo de cocción y la hora actual del reloj. Dichos procesos buscan reproducir de manera realista el funcionamiento de estos dispositivos electrónicos, aplicando los conocimientos sobre el lenguaje de descripción de hardware empleado para programar la Nexys 4 y sobre el desarrollo lógico necesario para resolver el problema y optimizar el funcionamiento del sistema, garantizando una comunicación fluida entre el usuario y la máquina.
+
+Más allá de la descripción funcional, el presente informe documenta el estado actual del proyecto en tres planos complementarios: la arquitectura RTL modular y sintetizable integrada por el módulo superior \texttt{Micro}; la verificación del diseño mediante una regresión en Icarus Verilog y un entorno UVM; y la implementación física en tecnología ASIC a través del flujo abierto OpenLane con el PDK Sky130. De esta forma, un mismo RTL se valida funcionalmente y se lleva tanto a síntesis para FPGA como hasta la generación de un GDSII apto para fabricación.
+
+\section{Marco Teórico}
+
+Antes de continuar con el análisis profundo de la implementación realizada para la resolución del problema planteado para el proyecto, se debe conocer acerca de los conceptos que permiten ampliar el rango de conocimientos sobre el mundo de las FPGA. 
+
+\subsection{Lógica MSI}
+
+Las siglas MSI corresponden al término en inglés Medium Scale Integration (integración a mediana escala). Este concepto hace referencia a aquel tipo de sistemas que contienen una cantidad de compuertas que ronda entre 10 y 100 unidades, los cuales se derivan de sistemas más básicos y, de igual manera, se utilizan para la construcción de sistemas con un mayor grado de complejidad. \cite{ed3_2}
+
+Entre los sistemas con lógica MSI se pueden encontrar:
+
+\begin{itemize}
+    \item Multiplexores
+    \item Sumadores
+    \item Restadores, entre otros.
+\end{itemize}
+
+\subsection{Lógica LSI}
+
+Por otro lado, se tiene también el tipo de lógica LSI (Large Scale Integration o integración a gran escala). A diferencia de MSI, este concepto aplica cuando se cuenta con una cantidad de compuertas mayor a 1000. Este tipo de sistemas contempla no solo la ejecución de una tarea específica que pertenezca a un sistema mayor, sino que la escala del procesamiento que se realiza aumenta considerablemente, abarcando la ejecución del sistema entero.
+
+Esto quiere decir que, si en lógica MSI se aplicó la creación de un sistema sumador, en lógica LSI se desarrolló toda la lógica para una calculadora. Naturalmente, los sistemas con lógica tipo LSI se derivan de la implementación conjunta de diversos sistemas MSI, logrando así el nacimiento de sistemas de procesamiento mucho más complejos. \cite{lsi_integration}
+
+Existen incluso niveles superiores de integración, como la lógica VLSI (Very Large Scale Integration), en la que se sustenta la parte final de este proyecto y que se describe a continuación.
+
+\subsection{Lógica VLSI y flujo RTL-a-GDSII}
+
+La lógica VLSI agrupa los circuitos con cientos de miles o millones de transistores integrados en un mismo chip, y constituye la base de los circuitos integrados de aplicación específica (ASIC). A diferencia del flujo orientado a FPGA, donde la descripción se mapea sobre recursos reconfigurables, un flujo ASIC traduce el mismo RTL en una geometría física de celdas estándar y pistas metálicas. Este proceso, conocido como flujo RTL-a-GDSII, abarca la síntesis lógica, la planificación de planta (\textit{floorplanning}), la colocación, la construcción del árbol de reloj, el ruteo y la verificación física (DRC y LVS), hasta producir el archivo GDSII que describe las máscaras de fabricación. En este proyecto dicho flujo se ejecuta con el conjunto de herramientas abierto OpenLane \cite{openlane} sobre el PDK SkyWater Sky130 \cite{sky130}, tal como se detalla en la sección \ref{sec:vlsi}.
+
+\section{Manual de Usuario}
+
+Este manual de usuario proporciona una explicación detallada de los botones en la placa Nexys 4, sus funciones y su uso. La placa Nexys 4 es una plataforma de desarrollo FPGA diseñada para realizar diversas tareas de manera interactiva. A continuación, se describen los botones y sus respectivas funciones según la imagen proporcionada en la figura \ref{fig:manual}.
+
+\newpage
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=1\linewidth]{images/nexys_4_manual.jpg}
+\caption{\label{fig:manual}Diagrama esquemático de utilización.\cite{Nexys4}}
+\end{figure}
+
+\subsection{Botones de Control de Tiempo}
+
+\begin{itemize}
+    \item \textbf{1s (BTN1)}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón agrega un segundo al temporizador.
+        \item \textbf{Uso}: Presione este botón para aumentar el tiempo del temporizador en incrementos de un segundo.
+    \end{itemize}
+
+    \item \textbf{START (BTN2)}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón inicia el temporizador.
+        \item \textbf{Uso}: Presione este botón para comenzar la cuenta regresiva del temporizador configurado.
+    \end{itemize}
+
+    \item \textbf{60s (BTN3)}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón agrega sesenta segundos (un minuto) al temporizador.
+        \item \textbf{Uso}: Presione este botón para aumentar el tiempo del temporizador en incrementos de sesenta segundos.
+    \end{itemize}
+
+    \item \textbf{10s (BTN4)}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón agrega diez segundos al temporizador.
+        \item \textbf{Uso}: Presione este botón para aumentar el tiempo del temporizador en incrementos de diez segundos.
+    \end{itemize}
+
+    \item \textbf{Cancel/Pause (BTN5)}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón cancela o pausa el temporizador.
+        \item \textbf{Uso}: Presione este botón para pausar el temporizador en curso o cancelar la cuenta regresiva.
+    \end{itemize}
+\end{itemize}
+
+\subsection{Botones de Selección de Funciones}
+
+\begin{itemize}
+    \item \textbf{Descongelar}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón selecciona la función de descongelar.
+        \item \textbf{Uso}: Presione este botón para activar la función de descongelar alimentos.
+    \end{itemize}
+
+    \item \textbf{Palomitas}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón selecciona la función para cocinar palomitas de maíz.
+        \item \textbf{Uso}: Presione este botón para activar la función de cocinar palomitas.
+    \end{itemize}
+
+    \item \textbf{Mantequilla}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón selecciona la función para derretir mantequilla.
+        \item \textbf{Uso}: Presione este botón para activar la función de derretir mantequilla.
+    \end{itemize}
+
+    \item \textbf{Pizza}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón selecciona la función para cocinar pizza.
+        \item \textbf{Uso}: Presione este botón para activar la función de cocinar pizza.
+    \end{itemize}
+
+    \item \textbf{Hora}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón permite configurar la hora del reloj.
+        \item \textbf{Uso}: Presione este botón para entrar en el modo de configuración de hora y ajuste la hora actual del reloj.
+    \end{itemize}
+\end{itemize}
+
+\subsection{Botones de Potencia del Microondas}
+
+\begin{itemize}
+    \item \textbf{Min (100W)}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón selecciona la potencia mínima de 100W.
+        \item \textbf{Uso}: Presione este botón para configurar el microondas a la potencia mínima de 100W.
+    \end{itemize}
+
+    \item \textbf{350W}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón selecciona la potencia de 350W.
+        \item \textbf{Uso}: Presione este botón para configurar el microondas a la potencia de 350W.
+    \end{itemize}
+
+    \item \textbf{700W}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón selecciona la potencia de 700W.
+        \item \textbf{Uso}: Presione este botón para configurar el microondas a la potencia de 700W.
+    \end{itemize}
+\end{itemize}
+
+\subsection{Botones de Ajuste}
+
+\begin{itemize}
+    \item \textbf{Suma}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón incrementa un valor seleccionado.
+        \item \textbf{Uso}: Presione este botón para aumentar el valor de una configuración seleccionada, como el tiempo de cocción o la hora.
+    \end{itemize}
+
+    \item \textbf{Resta}: 
+    \begin{itemize}
+        \item \textbf{Función}: Este botón decrementa un valor seleccionado.
+        \item \textbf{Uso}: Presione este botón para disminuir el valor de una configuración seleccionada, como el tiempo de cocción o la hora.
+    \end{itemize}
+\end{itemize}
+
+
+\section{Arquitectura RTL actual}
+
+La implementación actual del proyecto se organiza como un sistema RTL sintetizable con el módulo \texttt{Micro} como punto de integración. Los archivos fuente del diseño, testbench y flujo VLSI se encuentran en el repositorio del proyecto \cite{project_repo}. El archivo \texttt{rtl/Micro.v} funciona como archivo maestro: incluye los módulos hoja ubicados en \texttt{rtl/} y conecta la interfaz de usuario, los temporizadores, el reloj de pared, el audio, los LEDs de alarma y los displays de 7 segmentos. Para evitar definiciones dobles de módulos, la compilación y síntesis se realizan agregando únicamente \texttt{Micro.v} y usando \texttt{rtl/} como ruta de inclusión.
+
+Todos los registros principales incorporan el puerto global \texttt{rst}, un reset asíncrono activo en alto. Este cambio es importante tanto para FPGA como para ASIC, ya que garantiza un estado inicial conocido: la máquina de estados arranca en \texttt{IDLE}, el reloj de pared se carga en 19:52:04, los temporizadores vuelven a sus valores base y las salidas visuales se apagan durante reset.
+
+\begin{table}[H]
+\centering
+\caption{\label{tab:rtl_modulos}Resumen de módulos RTL implementados.}
+\scriptsize
+\begin{tabular}{|p{0.31\linewidth}|p{0.57\linewidth}|}
+\hline
+\textbf{Módulo} & \textbf{Función actual} \\
+\hline
+\texttt{Micro} & Integra el sistema completo, genera el barrido \texttt{number} de 0 a 7 y conecta botones, displays, audio, LEDs y reset. \\
+\hline
+\texttt{clock\_divider} & Deriva relojes de multiplexado y audio: \texttt{clk\_out}, 400 Hz, 1 kHz y 10 kHz. \\
+\hline
+\texttt{clock\_segundos} & Genera la base de tiempo \texttt{clk\_s} de 1 Hz para reloj de pared y cuentas regresivas. \\
+\hline
+\texttt{tiempo} & Mantiene el reloj de pared en formato 24 h y permite ajuste manual de hora/minuto. \\
+\hline
+\texttt{estado} & Implementa la FSM principal con prioridad para inicio, cancelación, temporizadores, presets y potencia. \\
+\hline
+\texttt{timer} & Controla los temporizadores de 60 s, 10 s y 1 s, además de los presets: descongelar, palomitas, mantequilla y pizza. \\
+\hline
+\texttt{decoder} & Multiplexa los 8 displays y traduce dígitos con una función combinacional \texttt{seg7()}, sin ROM o tabla grande. \\
+\hline
+\texttt{audio} / \texttt{sonido\_final} & Seleccionan los tonos de botón, cocción y fin de ciclo; también controlan la secuencia de LEDs de alarma. \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Estados y funciones de usuario}
+
+La FSM usa códigos compactos de 4 bits. El estado 5 representa reposo, los estados 2, 3 y 4 corresponden a temporizadores manuales, los estados 6 a 9 a funciones predefinidas de comida y los estados 10 a 12 a selección de potencia. La figura \ref{fig:diag_estado} muestra la interfaz del módulo \texttt{estado}, mientras que la figura \ref{fig:maq_estado} muestra la convención de estados usada como base funcional.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\linewidth]{images/diagrama_estado.png}
+\caption{\label{fig:diag_estado}Entradas y salida del módulo \texttt{estado}.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{images/maquina_estados.png}
+\caption{\label{fig:maq_estado}Máquina de estados del microondas.}
+\end{figure}
+
+\subsection{Visualización en displays}
+
+El módulo \texttt{decoder} activa un único display a la vez mediante señales activo-bajo y actualiza el patrón de segmentos en función del estado actual. En reposo muestra hora, minutos y segundos; en temporizadores muestra la cuenta regresiva; en presets muestra el tiempo asociado a cada función; y en potencia presenta la letra \texttt{P} junto con 100, 350 o 700 W. La implementación actual reemplaza la tabla extensa de segmentos por una función combinacional, reduciendo área lógica y simplificando la síntesis.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{images/diagrama_decoder.png}
+\caption{\label{fig:diag_decoder}Diagrama del módulo decodificador.}
+\end{figure}
+
+\subsection{Relojes y temporización}
+
+El diseño conserva el reloj principal de 100 MHz de la Nexys 4 como entrada del sistema. A partir de él se generan relojes derivados para multiplexado, tonos de audio y base de 1 Hz. El módulo \texttt{tiempo} usa \texttt{clk\_s} para actualizar el reloj de pared y permite ajuste manual mediante \texttt{modify\_hour}, \texttt{modify\_min}, \texttt{plus} y \texttt{minus} (expuestos en el nivel superior como \texttt{mod\_hour}/\texttt{mod\_min}). El módulo \texttt{timer} administra cuentas manuales acumulables y presets fijos: descongelar 20 s, palomitas 30 s, mantequilla 5 s y pizza 15 s.
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{images/diagrama_clock_divider.png}\\[-1mm]
+\scriptsize (a) \texttt{clock\_divider}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{images/diagrama_clock_segundos.png}\\[-1mm]
+\scriptsize (b) \texttt{clock\_segundos}
+\end{minipage}
+
+\vspace{2mm}
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{images/diagrama_tiempo.png}\\[-1mm]
+\scriptsize (c) \texttt{tiempo}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{images/diagrama_timer.png}\\[-1mm]
+\scriptsize (d) \texttt{timer}
+\end{minipage}
+\caption{\label{fig:diag_temporizacion}Diagramas de los módulos de temporización.}
+\end{figure}
+
+\subsection{Audio y alarma}
+
+La salida de audio se mantiene habilitada mediante \texttt{aud\_sd} y el pin \texttt{aux} recibe el tono seleccionado. Los botones producen un tono de realimentación, los estados activos de calentamiento usan un tono de cocción y el final de ciclo activa una alarma. El módulo \texttt{sonido\_final} extiende el aviso de finalización y conmuta los 16 LEDs durante la alarma.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{images/amplificadores.png}\\[-1mm]
+\scriptsize (a) Circuito de amplificación de audio de la Nexys 4 \cite{schematic}.
+
+\vspace{2mm}
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{images/diagrama_audio.png}\\[-1mm]
+\scriptsize (b) \texttt{audio}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.48\linewidth}
+\centering
+\includegraphics[width=\linewidth]{images/diagrama_sonido_final.png}\\[-1mm]
+\scriptsize (c) \texttt{sonido\_final}
+\end{minipage}
+\caption{\label{fig:diag_audio_compuesto}Sistema de audio y alarma visual.}
+\end{figure}
+
+\section{Verificación}
+
+La verificación actual se divide en una regresión ligera compatible con Icarus Verilog y un entorno UVM para simuladores con soporte de \texttt{uvm\_pkg}. La regresión de Icarus fuerza internamente los relojes derivados para acelerar la simulación, recorre comandos dirigidos, valida estados, revisa patrones legales de display, comprueba el reset asíncrono y reporta cobertura básica de estados y displays.
+
+\begin{table}[H]
+\centering
+\caption{\label{tab:verificacion}Estado de verificación del diseño.}
+\scriptsize
+\begin{tabular}{|p{0.30\linewidth}|p{0.58\linewidth}|}
+\hline
+\textbf{Banco} & \textbf{Cobertura y resultado} \\
+\hline
+Icarus procedural & Compilación RTL sin errores. Regresión con 58 chequeos, 0 errores e indicador \texttt{ICARUS\_PASS}. Cubre estados de reposo, temporizadores, presets de comida, potencia y barrido de 8 displays. \\
+\hline
+Prueba de reset & La tarea \texttt{run\_reset\_test} activa \texttt{rst} en plena actividad y comprueba el retorno a \texttt{IDLE}, cuentas por defecto, reloj 19:52:04, displays deshabilitados y segmentos apagados. \\
+\hline
+UVM & El entorno \texttt{micro\_uvm\_tb.sv} incluye interface, secuencias, driver, monitor, cobertura funcional, scoreboard y aserciones de estados legales, display one-hot activo-bajo y salidas conocidas. \\
+\hline
+EDA Playground & La carpeta \texttt{testbench/eda\_playground/} contiene una versión aplanada del diseño y el test UVM para simuladores de navegador con soporte UVM. \\
+\hline
+\end{tabular}
+\end{table}
+
+El resultado procedural confirma que el flujo principal de usuario se encuentra estable. La alarma de fin y los LEDs no fueron observados en la corrida corta de Icarus, por lo que esa parte queda mejor cubierta por simulaciones más largas o por el entorno UVM, donde existen coverpoints específicos para \texttt{finish\_sound}, \texttt{leds} y sus cruces.
+
+\section{Implementación VLSI}\label{sec:vlsi}
+
+Además de la implementación para FPGA, el proyecto incluye un \textit{backend} ASIC en \texttt{vlsi/} basado en OpenLane 2 \cite{openlane} y SkyWater Sky130 \cite{sky130}. La configuración de \texttt{vlsi/openlane/config.json} usa \texttt{Micro} como diseño superior, toma \texttt{rtl/Micro.v} como entrada, agrega \texttt{rtl/} como directorio de inclusión, define \texttt{clk} como reloj principal y fija un periodo de 10 ns, equivalente a 100 MHz. El flujo también usa una utilización de núcleo objetivo cercana al 40 \% y densidad de colocación de 0.45.
+
+El último run disponible es \texttt{RUN\_2026-06-02\_18-12-26}. Este run llegó hasta resultados finales y generó vistas físicas y eléctricas como GDS, DEF, LEF, netlist, SDC, SDF, SPEF, SPICE y librerías de temporización. La figura \ref{fig:vlsi_layout} muestra el layout físico final del diseño \texttt{Micro}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\linewidth]{images/micro_physical_layout.png}
+\caption{\label{fig:vlsi_layout}Layout físico final de \texttt{Micro} generado por OpenLane/Sky130.}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{\label{tab:vlsi_metricas}Métricas principales del último run VLSI.}
+\footnotesize
+\renewcommand{\arraystretch}{1.08}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{|p{0.52\linewidth}|p{0.36\linewidth}|}
+\hline
+\textbf{Métrica} & \textbf{Valor} \\
+\hline
+Área de die & 78\,645.9 \(\mu\mathrm{m}^2\) \\
+\hline
+Área de core & 69\,664.3 \(\mu\mathrm{m}^2\) \\
+\hline
+Área de instancias estándar & 27\,730.3 \(\mu\mathrm{m}^2\) \\
+\hline
+Utilización de instancias & 39.81 \% \\
+\hline
+Celdas estándar & 4\,060 \\
+\hline
+Celdas secuenciales & 320 \\
+\hline
+Ruteo total & 67\,948 \(\mu\mathrm{m}\) \\
+\hline
+Vías & 20\,765 \\
+\hline
+Potencia estimada & 2.099 mW \\
+\hline
+Peor caída IR & 0.346 mV \\
+\hline
+\end{tabular}
+\renewcommand{\arraystretch}{1}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{\label{tab:vlsi_cierre}Cierre de calidad física y temporal.}
+\footnotesize
+\renewcommand{\arraystretch}{1.08}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{|p{0.52\linewidth}|p{0.36\linewidth}|}
+\hline
+\textbf{Chequeo} & \textbf{Resultado} \\
+\hline
+Errores del flujo & 0 \\
+\hline
+Slack mínimo de setup & 2.164 ns \\
+\hline
+Slack mínimo de hold & 0.109 ns \\
+\hline
+Violaciones setup/hold & 0 / 0 \\
+\hline
+DRC de ruteo / Magic / KLayout & 0 / 0 / 0 \\
+\hline
+Errores LVS & 0 \\
+\hline
+Diferencias XOR & 0 \\
+\hline
+Violaciones de antena & 0 nets, 0 pins \\
+\hline
+Violaciones de capacitancia máxima & 0 \\
+\hline
+Slew / fanout reportados & 10 / 7 \\
+\hline
+\end{tabular}
+\renewcommand{\arraystretch}{1}
+\end{table}
+
+Los resultados de VLSI muestran cierre RTL a GDS sin errores de DRC, LVS, antena, setup ni hold. Quedan reportes de slew y fanout, y para un tape-out real convendría declarar los relojes derivados como relojes generados en el SDC.
+
+\section{Análisis de Resultados}
+
+El RTL quedó organizado como una base sintetizable con reset global, módulos separados, top-level único y compatibilidad con Icarus y OpenLane. La regresión procedural cubrió comandos de tiempo, comida, potencia, cancelación y reset, además del barrido one-hot activo-bajo de los displays. El entorno UVM complementa esta validación con aserciones, scoreboard y cobertura funcional de comandos, estados, transiciones, displays, audio, temporizadores y LEDs.
+
+En VLSI, OpenLane completó la generación de GDS para Sky130. Las áreas y conteos de celdas son coherentes con un diseño sin macros y con registros dedicados a divisores de reloj y temporizadores. El cierre sin DRC/LVS ni violaciones temporales principales confirma que el RTL es apto para síntesis ASIC en el flujo abierto utilizado.
+
+\section{Conclusiones}
+
+Se completó una implementación RTL integrada del simulador de microondas, con reloj de pared, temporizadores, presets, potencia, displays multiplexados, audio y alarma visual. La incorporación de \texttt{rst} asíncrono activo-alto permitió verificar un estado inicial determinista.
+
+La verificación combina una regresión rápida en Icarus con un entorno UVM más completo. La corrida procedural obtuvo 58 chequeos sin errores y confirmó cobertura de estados principales y displays. Además, el backend VLSI llevó el diseño hasta GDSII en Sky130 con 4\,060 celdas estándar, 39.81 \% de utilización, 2.099 mW estimados, DRC/LVS limpios y cierre de setup/hold. Como trabajo futuro quedan la limpieza de slew/fanout y la definición explícita de relojes generados.
+
+
+
+% REFERENCIAS
+\balance
+\bibliographystyle{ieeetr}
+\bibliography{ref.bib}
+
+
+
+\end{document}
