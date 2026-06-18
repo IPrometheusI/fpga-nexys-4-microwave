@@ -1573,8 +1573,8 @@ module tb_top;
         .boton_700(tb_if.boton_700)
     );
 
-    assign tb_if.dut_clk_s                   = dut.clk_s;
-    assign tb_if.dut_clk_out                 = dut.clk_out;
+    assign tb_if.dut_clk_s                   = dut.en_s;     // ahora enable de 1 Hz
+    assign tb_if.dut_clk_out                 = dut.en_out;   // ahora enable de ~1 kHz
     assign tb_if.dut_finish_sound            = dut.finish_sound;
     assign tb_if.dut_activacion_out          = dut.activacion_out;
     assign tb_if.dut_state                   = dut.state;
@@ -1589,30 +1589,42 @@ module tb_top;
     assign tb_if.dut_segundo_pizza_out       = dut.segundo_pizza_out;
 
 `ifndef MICRO_NO_FORCE_CLOCKS
-    logic fast_clk_s;
-    logic fast_clk_out;
-    logic fast_clk_400;
-    logic fast_clk_1000;
-    logic fast_clk_10k;
+    // Enables internos acelerados (pulsos de 1 ciclo) y tonos de audio (ondas
+    // cuadradas), forzados para no esperar los divisores reales (1 Hz / 1 kHz).
+    logic   fast_clk_400;
+    logic   fast_clk_1000;
+    logic   fast_clk_10k;
+    logic   en_s_fast;
+    logic   en_out_fast;
+    integer div_s;
+    integer div_out;
 
     initial begin
-        fast_clk_s    = 1'b0;
-        fast_clk_out  = 1'b0;
         fast_clk_400  = 1'b0;
         fast_clk_1000 = 1'b0;
         fast_clk_10k  = 1'b0;
+        en_s_fast     = 1'b0;
+        en_out_fast   = 1'b0;
+        div_s         = 0;
+        div_out       = 0;
     end
 
-    always #100 fast_clk_s    = ~fast_clk_s;
-    always #20  fast_clk_out  = ~fast_clk_out;
+    always @(posedge clk) begin
+        if (div_s == 4) begin div_s <= 0;         en_s_fast <= 1'b1; end
+        else            begin div_s <= div_s + 1; en_s_fast <= 1'b0; end
+    end
+    always @(posedge clk) begin
+        if (div_out == 2) begin div_out <= 0;           en_out_fast <= 1'b1; end
+        else              begin div_out <= div_out + 1; en_out_fast <= 1'b0; end
+    end
     always #35  fast_clk_400  = ~fast_clk_400;
     always #25  fast_clk_1000 = ~fast_clk_1000;
     always #15  fast_clk_10k  = ~fast_clk_10k;
 
     initial begin
         #1;
-        force dut.clk_s    = fast_clk_s;
-        force dut.clk_out  = fast_clk_out;
+        force dut.en_s     = en_s_fast;
+        force dut.en_out   = en_out_fast;
         force dut.clk_400  = fast_clk_400;
         force dut.clk_1000 = fast_clk_1000;
         force dut.clk_10k  = fast_clk_10k;

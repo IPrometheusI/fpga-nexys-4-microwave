@@ -10,6 +10,19 @@ __pycache__/
 # Artefactos generados por el flujo OpenLane (regenerables, ~290 MB)
 vlsi/openlane/runs/
 
+# Vivado: versionar solo las fuentes (Vivado.xpr + .srcs); ignorar el resto (build)
+Vivado/Vivado.cache/
+Vivado/Vivado.hw/
+Vivado/Vivado.ip_user_files/
+Vivado/Vivado.runs/
+Vivado/Vivado.sim/
+Vivado/.Xil/
+Vivado/reports_txt/
+Vivado/Vivado.srcs/utils_1/
+*.jou
+*.log
+*.str
+
 # Archivos locales fuera de control de version
 AGENTS.md
 CLAUDE.md

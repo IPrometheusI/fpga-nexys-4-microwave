@@ -2,10 +2,12 @@
 
 // =============================================================================
 // Modulo: tiempo
-// Descripcion: Reloj de pared HH:MM:SS (formato 24 h). En modo normal avanza con
-//   clk_s; con modify_hour/modify_min activo, plus/minus ajustan hora o minuto.
+// Descripcion: Reloj de pared HH:MM:SS (formato 24 h). Corre con el reloj unico
+//   clk y avanza un segundo cada pulso de en_s (clock-enable de 1 Hz). Con
+//   modify_hour/modify_min activo, plus/minus ajustan hora o minuto.
 // Entradas:
-//   clk_s       - base de tiempo de 1 Hz.
+//   clk         - reloj de 100 MHz de la placa.
+//   en_s        - enable de 1 Hz (un pulso por segundo).
 //   rst         - reset asincrono activo-alto (reloj a 19:52:04).
 //   modify_hour - habilita el ajuste manual de la hora.
 //   modify_min  - habilita el ajuste manual del minuto.
@@ -17,7 +19,8 @@
 //   hora_out    - horas (0-23).
 // =============================================================================
 module tiempo(
-    input  wire       clk_s,
+    input  wire       clk,
+    input  wire       en_s,
     input  wire       rst,
     output reg  [5:0] segundo_out,
     output reg  [5:0] minuto_out,
@@ -31,7 +34,7 @@ module tiempo(
     reg [5:0] minuto;
     reg [4:0] hora;
 
-    always @(posedge clk_s or posedge rst) begin
+    always @(posedge clk or posedge rst) begin
       if (rst) begin
         segundo     <= 4;
         minuto      <= 52;
@@ -39,7 +42,7 @@ module tiempo(
         segundo_out <= 4;
         minuto_out  <= 52;
         hora_out    <= 19;
-      end else begin
+      end else if (en_s) begin
         if ((modify_hour == 0) && (modify_min == 0)) begin
             segundo <= segundo + 1;
             if (segundo == 59) begin

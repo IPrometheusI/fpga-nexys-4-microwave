@@ -6,9 +6,11 @@
 //   ajustables (60/10/1 s, acumulables al repetir el boton), los tiempos de
 //   comida (descongelar 20, palomitas 30, mantequilla 5, pizza 15 s) y los
 //   niveles de potencia (100/350/700 W, solo fijan el estado). start/cancel
-//   pausan y cancelan.
+//   pausan y cancelan. Corre con el reloj unico clk y avanza un paso por cada
+//   pulso de en_s (clock-enable de 1 Hz).
 // Entradas:
-//   clk_s            - base de tiempo de 1 Hz.
+//   clk              - reloj de 100 MHz de la placa.
+//   en_s             - enable de 1 Hz (un pulso por segundo).
 //   rst              - reset asincrono activo-alto (cuentas a su valor por
 //                      defecto, state_finish = IDLE = 5).
 //   button_s_60/button_s_10/button_s_1 - acumulan 60/10/1 s al pulsar.
@@ -25,7 +27,8 @@
 //   finish_sound     - pide el aviso de fin de ciclo a sonido_final.
 // =============================================================================
 module timer(
-    input  wire        clk_s,
+    input  wire        clk,
+    input  wire        en_s,
     input  wire        rst,
 
     input  wire        button_s_60,
@@ -75,7 +78,7 @@ module timer(
     reg [10:0] maximo_60;
     reg [10:0] maximo_1;
 
-    always @(posedge clk_s or posedge rst) begin
+    always @(posedge clk or posedge rst) begin
       if (rst) begin
         // Valores por defecto del panel: IDLE y cuentas base.
         state_finish            <= 4'd5;   // IDLE inicial
@@ -108,7 +111,7 @@ module timer(
         segundo_palomitas_out   <= 30;
         segundo_mantequilla_out <= 5;
         segundo_pizza_out       <= 15;
-      end else begin
+      end else if (en_s) begin
         // Temporiza la senal de alarma (finish_sound).
         if (counter == 6) begin
             finish_sound = activation_sound;

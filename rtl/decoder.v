@@ -2,13 +2,15 @@
 
 // =============================================================================
 // Modulo: decoder
-// Descripcion: Multiplexa los 8 displays de 7 segmentos. En cada flanco de
-//   clk_out, 'number' (0-7) selecciona el digito activo (displays, activo-bajo)
-//   y 'state' decide que mostrar en 'segments': reloj (5), timers (2/3/4),
-//   comidas (6/7/8/9) o nivel de potencia (10/11/12, letra 'P' + valor).
+// Descripcion: Multiplexa los 8 displays de 7 segmentos. Corre con el reloj unico
+//   clk y avanza el barrido en cada pulso de en_out (enable de ~1 kHz): 'number'
+//   (0-7) selecciona el digito activo (displays, activo-bajo) y 'state' decide que
+//   mostrar en 'segments': reloj (5), timers (2/3/4), comidas (6/7/8/9) o nivel de
+//   potencia (10/11/12, letra 'P' + valor).
 // Entradas:
 //   number  - indice del display activo en el barrido (0-7).
-//   clk_out - reloj de multiplexado.
+//   clk     - reloj de 100 MHz de la placa.
+//   en_out  - enable de ~1 kHz (un pulso por refresco de display).
 //   rst     - reset asincrono activo-alto (displays y segments apagados).
 //   state   - modo actual; decide la fuente de datos a mostrar.
 //   segundo_out/minuto_out/hora_out - reloj de pared.
@@ -21,7 +23,8 @@
 // =============================================================================
 module decoder(
     input  wire [3:0]  number,
-    input  wire        clk_out,
+    input  wire        clk,
+    input  wire        en_out,
     input  wire        rst,
 
     output reg  [7:0]  displays,
@@ -74,11 +77,11 @@ module decoder(
         end
     endfunction
 
-    always @(posedge clk_out or posedge rst) begin
+    always @(posedge clk or posedge rst) begin
       if (rst) begin
         displays <= 8'b11111111;   // todos los digitos deshabilitados
         segments <= 7'b1111111;    // todos los segmentos apagados
-      end else begin
+      end else if (en_out) begin
         // Digito activo (one-hot activo-bajo) segun number.
         case (number)
             0: displays <= 8'b11111110;

@@ -48,11 +48,13 @@ module micro_icarus_tb;
     reg boton_350;
     reg boton_700;
 
-    reg fast_clk_s;
-    reg fast_clk_out;
     reg fast_clk_400;
     reg fast_clk_1000;
     reg fast_clk_10k;
+    integer div_s;
+    integer div_out;
+    wire en_s_fast   = (div_s   == 0);   // pulso combinacional de 1 ciclo
+    wire en_out_fast = (div_out == 0);
 
     integer errors;
     integer checks;
@@ -98,23 +100,26 @@ module micro_icarus_tb;
         rst = 1'b0;
     end
 
-    initial fast_clk_s = 1'b0;
-    initial fast_clk_out = 1'b0;
     initial fast_clk_400 = 1'b0;
     initial fast_clk_1000 = 1'b0;
     initial fast_clk_10k = 1'b0;
+    initial div_s = 0;
+    initial div_out = 0;
 
-    // Relojes internos acelerados (forzados abajo): evitan esperar los divisores enormes.
-    always #100 fast_clk_s = ~fast_clk_s;
-    always #20  fast_clk_out = ~fast_clk_out;
+    // Enables internos acelerados (pulsos de 1 ciclo): evitan esperar los divisores
+    // reales (1 Hz / 1 kHz). en_s periodo 4, en_out periodo 3. press_cmd sincroniza
+    // cada pulsacion a un unico pulso de en_s (un evento de timer exacto).
+    always @(posedge clk) div_s   <= (div_s   == 3) ? 0 : div_s   + 1;
+    always @(posedge clk) div_out <= (div_out == 2) ? 0 : div_out + 1;
+    // Tonos de audio (ondas cuadradas, datos para u_audio).
     always #35  fast_clk_400 = ~fast_clk_400;
     always #25  fast_clk_1000 = ~fast_clk_1000;
     always #15  fast_clk_10k = ~fast_clk_10k;
 
     initial begin
         #1;
-        force dut.clk_s = fast_clk_s;
-        force dut.clk_out = fast_clk_out;
+        force dut.en_s = en_s_fast;
+        force dut.en_out = en_out_fast;
         force dut.clk_400 = fast_clk_400;
         force dut.clk_1000 = fast_clk_1000;
         force dut.clk_10k = fast_clk_10k;
@@ -209,11 +214,13 @@ module micro_icarus_tb;
 
     // -------------------------------------------------------------------------
     // Task: press_cmd
-    // Descripcion: Simula la pulsacion de un comando (1-16) durante hold_cycles
-    //   ciclos y luego libera las entradas. Marca cmd_seen[cmd] para cobertura.
+    // Descripcion: Simula la pulsacion de un comando (1-16). Mantiene el comando
+    //   hasta que el dominio en_s (timer) registre EXACTAMENTE un evento y luego
+    //   libera, para una semantica determinista (sin acumulacion espuria).
+    //   Marca cmd_seen[cmd] para cobertura.
     // Entradas:
     //   cmd         - codigo de comando (1=start, 2=cancel, 3=60s, ..., 16=min-).
-    //   hold_cycles - ciclos que se mantiene pulsado.
+    //   hold_cycles - compatibilidad de firma; la duracion la fija el pulso en_s.
     // Salidas: ninguna (acciona las entradas del DUT).
     // -------------------------------------------------------------------------
     task automatic press_cmd(input integer cmd, input integer hold_cycles);
@@ -241,7 +248,12 @@ module micro_icarus_tb;
                 default: begin
                 end
             endcase
-            wait_cycles(hold_cycles);
+            // Mantener el comando hasta UN pulso de en_s con el estado ya activo
+            // (un unico evento de timer), luego soltar antes del siguiente pulso.
+            @(posedge clk);                            // 'estado' fija el nuevo estado
+            @(posedge clk);                            // margen: estado ya activo
+            while (dut.en_s !== 1'b1) @(posedge clk);  // espera un pulso de en_s
+            @(posedge clk);
             clear_inputs();
             wait_cycles(8);
         end

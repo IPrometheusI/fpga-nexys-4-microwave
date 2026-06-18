@@ -26,7 +26,7 @@ A Verilog simulation of a microwave oven control panel for the **Digilent Nexys 
 
 ## Architecture
 
-The design is a single-level hierarchy: eight leaf modules wired together by the top-level `Micro`. A global asynchronous, active-high reset `rst` fans out to every sequential module, forcing a known boot state (FSM in `IDLE`, wall clock at 19:52:04, timers at their defaults).
+The design is a single-level hierarchy: eight leaf modules wired together by the top-level `Micro`. Every sequential element runs on the **single 100 MHz board clock `clk`** and advances via **clock enables** (no derived/ripple clocks): a 1 Hz enable `en_s` for the wall clock and countdowns, and a ~1 kHz enable `en_out` for the display multiplexing and audio sampling. A global asynchronous, active-high reset `rst` fans out to every sequential module, forcing a known boot state (FSM in `IDLE`, wall clock at 19:52:04, timers at their defaults).
 
 <p align="center">
   <img src="reporte/images/maquina_estados.png" width="540" alt="Microwave state machine">
@@ -35,9 +35,9 @@ The design is a single-level hierarchy: eight leaf modules wired together by the
 
 | Module | Role |
 |--------|------|
-| `Micro` | Top-level integration; generates the `number` 0–7 display sweep and wires buttons, displays, audio, LEDs and reset. |
-| `clock_divider` | Derives the multiplexing and audio clocks (`clk_out`, 400 Hz, 1 kHz, 10 kHz) from the 100 MHz board clock. |
-| `clock_segundos` | Generates the 1 Hz `clk_s` time base for the wall clock and countdowns. |
+| `Micro` | Top-level integration; generates the `number` 0–7 display sweep (gated by `en_out`) and wires buttons, displays, audio, LEDs and reset. |
+| `clock_divider` | Generates the ~1 kHz multiplexing enable `en_out` plus the audio tone square waves (400 Hz, 1 kHz, 10 kHz) from the 100 MHz board clock. |
+| `clock_segundos` | Generates the 1 Hz enable `en_s` (one-cycle strobe) time base for the wall clock and countdowns. |
 | `tiempo` | 24 h wall clock (HH:MM:SS) with manual hour/minute adjust. |
 | `estado` | Main FSM with priority for start, cancel, timers, presets and power. |
 | `timer` | Countdown timers (60 s / 10 s / 1 s) plus food presets: descongelar 20 s, palomitas 30 s, mantequilla 5 s, pizza 15 s. |

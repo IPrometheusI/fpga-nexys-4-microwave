@@ -77,10 +77,10 @@ module Micro(
     input  wire       boton_350,
     input  wire       boton_700
 );
-    // Relojes derivados.
-    wire clk_s;
-    wire clk_out;
-    wire clk_400;
+    // Enables derivados (clock-enable, reloj unico clk) y tonos de audio.
+    wire en_s;      // enable de 1 Hz (base de un segundo)
+    wire en_out;    // enable de ~1 kHz (mux de displays / muestreo de audio)
+    wire clk_400;   // onda cuadrada de tono (dato para audio, no reloj)
     wire clk_1000;
     wire clk_10k;
 
@@ -109,20 +109,21 @@ module Micro(
     clock_segundos u_clock_segundos (
         .clk_in(clk),
         .rst(rst),
-        .clk_s(clk_s)
+        .en_s(en_s)
     );
 
     clock_divider u_clock_divider (
         .clk_in(clk),
         .rst(rst),
-        .clk_out(clk_out),
+        .en_out(en_out),
         .clk_400Hz(clk_400),
         .clk_1kHz(clk_1000),
         .clk_10k(clk_10k)
     );
 
     tiempo u_tiempo (
-        .clk_s(clk_s),
+        .clk(clk),
+        .en_s(en_s),
         .rst(rst),
         .segundo_out(segundo_out),
         .minuto_out(minuto_out),
@@ -154,7 +155,8 @@ module Micro(
     );
 
     timer u_timer (
-        .clk_s(clk_s),
+        .clk(clk),
+        .en_s(en_s),
         .rst(rst),
         .button_s_60(right_60),
         .button_s_10(center_10),
@@ -180,7 +182,8 @@ module Micro(
     );
 
     sonido_final u_sonido_final (
-        .clk_s(clk_s),
+        .clk(clk),
+        .en_s(en_s),
         .rst(rst),
         .activacion(finish_sound),
         .leds(leds),
@@ -188,7 +191,8 @@ module Micro(
     );
 
     audio u_audio (
-        .clk(clk_out),
+        .clk(clk),
+        .en(en_out),
         .rst(rst),
         .clk_1(clk_400),
         .clk_2(clk_10k),
@@ -202,7 +206,8 @@ module Micro(
 
     decoder u_decoder (
         .number(number),
-        .clk_out(clk_out),
+        .clk(clk),
+        .en_out(en_out),
         .rst(rst),
         .displays(displays),
         .segments(segments),
@@ -222,10 +227,10 @@ module Micro(
         .state(state_finish)
     );
 
-    // Ciclo 0..7 que refresca cada display por turnos.
-    always @(posedge clk_out or posedge rst) begin
-        if (rst) number <= 0;
-        else     number <= (number == 7) ? 0 : number + 1;
+    // Ciclo 0..7 que refresca cada display por turnos (un paso por pulso en_out).
+    always @(posedge clk or posedge rst) begin
+        if (rst)         number <= 0;
+        else if (en_out) number <= (number == 7) ? 0 : number + 1;
     end
 
 endmodule
