@@ -5,6 +5,7 @@ obj_dir/
 sim_build/
 results*.xml
 __pycache__/
+*.py[cod]
 .pytest_cache/
 
 # Artefactos generados por el flujo OpenLane (regenerables, ~290 MB)
